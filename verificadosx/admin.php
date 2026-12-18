@@ -1,0 +1,87 @@
+<?php
+/** Portal para Verificados X — admin view: who logged in, when, and whether they are on the list (verificadosx-app v1.5.3) */
+define('VXP', true);
+require __DIR__ . '/lib.php';
+$u = require_user();
+if ($u['role'] !== 'admin') { http_response_code(403); page('Sin acceso', '<h1>Sin acceso</h1><p>Esta sección es solo para admins.</p><a class="btn" href="./">Volver al portal</a>'); }
+
+// "Actualizar datos ahora" (POST + CSRF token derived from the login cookie)
+$csrf = hash_hmac('sha256', 'refresh|' . $u['handle'] . '|' . $u['exp'], cfg('cookie_secret'));
+$msg = '';
+$post = $_SERVER['REQUEST_METHOD'] === 'POST' && hash_equals($csrf, (string)($_POST['csrf'] ?? ''));
+if ($post && ($_POST['do'] ?? '') === 'avatars') {
+  @set_time_limit(300);
+  $s = avatars_tick(get_data(), 100);
+  $msg = 'Avatares: ' . $s['ok'] . ' descargados, ' . $s['none'] . ' sin foto, ' . $s['error'] . ' con error'
+       . ($s['limit'] ? ', unavatar avisó que se llegó al límite del día' : '') . '.';
+} elseif ($post) {
+  $d = get_data(true);
+  $msg = isset($d['error']) || isset($d['stale']) ? 'No se pudo actualizar: ' . ($d['error'] ?? $d['stale'])
+       : 'Datos actualizados: pestaña ' . $d['tab'] . ' · ' . count($d['rows']) . ' cuentas.';
+}
+
+$data = get_data();
+$am = store_read('avatars') ?: [];
+$avCount = count(avatar_index());
+$avUsed = ($am['day'] ?? '') === date('Y-m-d') ? (int)($am['used'] ?? 0) : 0;
+$avBudget = (int)(cfg('avatar_daily') ?: 20);
+$avLast = $am['last'] ?? null;
+$avLabels = ['ok' => 'descargada', 'none' => 'la cuenta no tiene foto', 'error' => 'error de conexión con unavatar', 'limit' => 'límite diario de unavatar'];
+$log = store_read('access') ?: [];
+uasort($log, fn($a, $b) => strcmp($b['last_seen'] ?? '', $a['last_seen'] ?? ''));
+$fmt = fn($t) => $t ? date('d/m/Y H:i', strtotime($t)) : '—';
+$sec = ['lista' => 'En la lista', 'nuevos' => 'Nuevo', 'bajas' => 'Baja'];
+$total = count($log);
+$inList = 0;
+$rows = '';
+foreach ($log as $e) {
+  $m = isset($data['rows']) ? find_member($e['handle'], $data) : null;
+  if ($m && $m['s'] !== 'bajas') $inList++;
+  $status = $m ? $sec[$m['s']] : 'No figura';
+  $rows .= '<tr><td><a href="https://x.com/' . h($e['handle']) . '" target="_blank" rel="noopener">@' . h($e['handle']) . '</a> <small>' . h(role_of($e['handle'])) . '</small></td>'
+    . '<td>' . h($status) . ($m ? '<br><small>' . h($m['t']) . '</small>' : '') . '</td>'
+    . '<td class="n">' . (int)($e['logins'] ?? 0) . '</td><td>' . h($fmt($e['first'] ?? null)) . '</td><td>' . h($fmt($e['last_seen'] ?? null)) . '</td></tr>';
+}
+$tab = $data['tab'] ?? '—';
+header('Content-Type: text/html; charset=utf-8');
+header('X-Frame-Options: DENY');
+?><!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Admin · Portal para Verificados X</title><?= theme_head() ?>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Inter+Tight:wght@600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--thm-line:light-dark(#c3ccd5,#334155);--bg:light-dark(#fff,#0c1116);--panel:light-dark(#f5f7fa,#151c23);--ink:light-dark(#0f1419,#e7ecf0);--mute:light-dark(#5b6670,#93a0ab);--line:light-dark(#e6eaee,#232c35);--acc:#1d9bf0}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif}
+header{background:light-dark(#eef2f6,#0f1419);color:light-dark(#0f1419,#f1f5f9);border-bottom:1px solid light-dark(#dde3e9,transparent);padding:28px 0}
+header .wrap{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px}.wrap{max-width:1100px;margin:0 auto;padding:0 max(4vw,16px)}
+h1{font:700 32px/1.1 "Inter Tight",Inter,sans-serif;margin:0 0 6px}header p{margin:0;color:light-dark(#4a5560,#9fb0bf)}header a{color:light-dark(#334155,#cbd5e1)}
+header .thm{border-radius:999px;min-height:0;padding:0;font-weight:400;background:none}
+.stats{display:flex;gap:12px;flex-wrap:wrap;margin:24px 0}.stat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 18px;min-width:160px}
+.stat b{display:block;font:700 26px/1.2 "Inter Tight",Inter,sans-serif}.stat span{color:var(--mute);font-size:13px}
+.acts{display:flex;gap:10px;flex-wrap:wrap}.note{color:var(--mute);font-size:14px;margin:12px 0 0}.note b{color:var(--ink)}
+.msg{background:var(--panel);border-left:4px solid var(--acc);padding:10px 14px;margin:18px 0}
+button{font:inherit;font-weight:600;min-height:44px;padding:0 18px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;margin:8px 0 40px}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--mute);font-weight:600}td small{color:var(--mute)}td a{color:var(--acc);font-weight:600;text-decoration:none}.n{text-align:right}
+</style></head><body>
+<header><div class="wrap"><div><h1>Admin</h1><p>Sesión: @<?= h($u['handle']) ?> · <a href="./">Volver al portal</a> · <a href="parlamento.php">Parlamento</a> · <a href="logout.php">Salir</a></p></div><?= theme_button() ?></div></header>
+<main class="wrap">
+<?php if ($msg): ?><div class="msg"><?= h($msg) ?></div><?php endif; ?>
+<div class="stats">
+  <div class="stat"><b><?= $total ?></b><span>Cuentas que entraron</span></div>
+  <div class="stat"><b><?= $inList ?></b><span>De esas, en la lista actual</span></div>
+  <div class="stat"><b><?= h($tab) ?></b><span>Pestaña cargada<?= isset($data['stale']) ? ' (sin actualizar)' : '' ?></span></div>
+</div>
+<form method="post" class="acts"><input type="hidden" name="csrf" value="<?= h($csrf) ?>">
+  <button name="do" value="data">Actualizar datos ahora</button>
+  <button name="do" value="avatars"<?= $avUsed >= $avBudget ? ' title="Ya se usó el cupo de hoy"' : '' ?>>Cargar avatares ahora</button>
+</form>
+<p class="note">Avatares: <b><?= $avCount ?></b> guardados · hoy se usaron <b><?= $avUsed ?></b> de <?= $avBudget ?>
+<?php if ($avLast): ?> · última descarga: @<?= h($avLast['handle']) ?>, <?= h($avLabels[$avLast['result']] ?? $avLast['result']) ?> (<?= h($fmt($avLast['at'])) ?>)<?php endif; ?></p>
+<h2>Accesos</h2>
+<?php if (!$log): ?><p>Todavía no entró nadie.</p><?php else: ?>
+<div class="scroll"><table><thead><tr><th>Cuenta</th><th>En la lista</th><th class="n">Logins</th><th>Primera vez</th><th>Última visita</th></tr></thead>
+<tbody><?= $rows ?></tbody></table></div>
+<?php endif; ?>
+</main></body></html>

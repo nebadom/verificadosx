@@ -1,0 +1,6 @@
+# Private settings: never commit (copy config-sample.php as config.php on the server)
+verificadosx/config.php
+
+# Written by the server: cache, access log, avatars, votaciones
+verificadosx/storage/*
+!verificadosx/storage/.htaccess

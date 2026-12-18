@@ -1,0 +1,145 @@
+# Changelog
+
+Project: verificadosx-app (formerly "verificadosx-panel" and "verificadosx-follow-test").
+Format: [Keep a Changelog](https://keepachangelog.com/), versioning: [SemVer](https://semver.org/).
+
+## [1.5.3] - 2026-12-18
+
+### Changed
+- Wave on voted seats is smoother and a bit faster: 2.6 s cycle (was 3.6 s), fades in instead of popping, eases out
+  as it grows, and no pause between waves.
+
+## [1.5.2] - 2026-12-18
+
+### Changed
+- Open votaciones show who already voted, not what: gray seat = still to vote, highlighted seat (white in dark mode,
+  ink in light mode) = already voted. Your own seat is marked as soon as you vote; the others with the 30-second refresh.
+  The seat card says "Ya votó" / "Todavía no votó". What each seat voted still shows only when the votación is closed.
+
+### Added
+- A faint, staggered wave around the seats that already voted while the votación is open. Off with "reduce motion".
+
+## [1.5.1] - 2026-12-18
+
+### Added
+- "+ Nueva votación" has a Cancelar button (Esc works too): it closes the form and clears the topic.
+- Parlamento: the "Bancas por bloque" band can be hidden. Hidden, it shows one line with the five families
+  (still tappable to highlight their seats); each browser remembers whether you hid it.
+
+## [1.5.0] - 2026-12-18
+
+### Added
+- **Votaciones** in the Parlamento (`parlamento.php?v=ID`, API in `votos.php`).
+  - Admins and moderators open a votación with a topic ("+ Nueva votación") and close it. Only admins can delete one.
+  - Seats are the active list (Nuevos included, Bajas excluded) on the day it was opened, so later list changes don't move them.
+  - Each member votes Afirmativo, Negativo or Abstención from their own seat, and can change it until it closes.
+  - While open, everyone sees only how many voted (it refreshes every 30 s). When closed, every seat shows its vote
+    (green / red / light blue, empty ring = didn't vote), with the result and totals at the top.
+  - Rule: "más de la mitad de los votos emitidos" = Afirmativos > Negativos (abstentions don't count; a tie is Negativo).
+  - Tap Afirmativos, Negativos, Abstenciones or No votaron to highlight those seats.
+- Row of sessions under the Parlamento header: Composición and each votación (green dot = open).
+
+### Security
+- One vote per seat and per X account: a seat is tied to the X account ID that first voted with it, and an account that
+  changes its @handle can't vote again with another seat. Every POST carries a token tied to the login.
+- Votes are stored in `storage/vot-<id>.php` (one file per votación, locked on every write) and `storage/votaciones.php`
+  (index), both blocked from the browser like the rest of `storage/`.
+
+## [1.4.0] - 2026-12-18
+
+### Added
+- Light and dark mode on every page (login and errors, portal, Parlamento, Admin). It follows the browser by default.
+- Theme switch (moon / sun) in each header and on the login screen. It flips the mode and every page of the portal
+  remembers it in that browser; switching back to the browser's own mode returns to "follow the browser".
+  The saved mode is applied before the page is drawn, so there is no flash.
+- Admin: "Parlamento" link in the header.
+
+### Changed
+- Portal header (title, session, composition bar, buttons) is light in light mode; it was always dark.
+- Parlamento follows the theme. Light mode uses its own seat palette (the palest tones on dark become the deepest
+  on light) so every seat shows against the light ground. The session strip keeps its Diputados look in both modes.
+- Login and error screens follow the theme; they were always dark.
+
+## [1.3.0] - 2026-12-18
+
+### Added
+- **Parlamento** (`parlamento.php`, same login): the active list (no Bajas) as a Diputados-style hemicycle, one seat per account.
+  - Scoreboard with the 15 categories grouped by family. Families go from largest to smallest, left to right, and so do the categories inside each one.
+  - Tap a family or a category to highlight its seats. Tap a seat to open its card (avatar, trend, ámbito, fiabilidad, section,
+    analysis, base, link to X); ‹ › move to the previous or next seat within the current highlight.
+  - Seats show the cached avatar inside a ring in the category color when the seat is at least ~22 px (computer); smaller
+    screens show plain colored seats. Your own seat has a light-blue ring and opens selected.
+  - Bottom strip with the session title and the list date.
+- "Parlamento" button in the portal header.
+
+### Changed
+- Rows whose Tendencia isn't one of the 15 categories (or is empty) sit with "Sin datos / señal débil" in the Parlamento;
+  their card shows the text from the Sheet.
+
+## [1.2.2] - 2026-12-18
+
+### Changed
+- "Mi ficha" starts open the first time; after that, each browser remembers if you closed it.
+
+## [1.2.1] - 2026-12-18
+
+### Added
+- Admin: "Cargar avatares ahora" button (downloads the rest of today's quota at once) and avatar status
+  (how many are saved, how many were used today, result of the last download).
+
+### Changed
+- "Mi ficha" is collapsible: closed it's a single line (title, trend chip, fiabilidad); open shows section, ámbito,
+  analysis and base. Starts closed; each browser remembers how you left it.
+
+## [1.2.0] - 2026-12-18
+
+### Added
+- Avatars: 42 px photo left of each @handle in the list, with an initial in the trend color as fallback.
+  Downloaded for free from unavatar.io by the server (up to 20 per day, new members first, refreshed every 30 days),
+  cached in `storage/avatars/` and served by `avatar.php` (logged-in users only).
+- Clear messages when `config.php` is missing or `cookie_secret` is empty or too short.
+- Settings `avatar_daily` and `unavatar_key` (optional).
+
+### Changed
+- The zip ships `config-sample.php` instead of `config.php`: updating never overwrites your settings.
+- On phones, the trend chip lines up with the account name.
+
+### Removed
+- `test-follow/` (cost test done: `friendships/lookup` isn't available on the pay-per-use plan; v2 would cost US$0.01 per account).
+
+### Upgrade note
+- Delete the `test-follow` folder from the server if it's still there.
+- Optional: add to your `config.php` (defaults are used if you don't):
+  `'avatar_daily' => 20,` and `'unavatar_key' => '',`
+
+## [1.1.0] - 2026-12-18
+
+### Added
+- `test-follow/`: one-shot cost test for `GET 1.1/friendships/lookup` with 100 accounts of the list (admins only), result counts by status (mutual / you follow / follows you / none).
+
+### Changed
+- Single project name and version for everything: `verificadosx-app`. File headers show the app version.
+
+### Upgrade note
+- Keep your current `config.php` (don't overwrite it).
+- Add `https://tu-dominio.com/verificadosx/test-follow/callback.php` to the X app's Callback URIs. Set a spending limit before testing.
+
+## [1.0.0] - 2026-12-17
+
+### Added
+- "Iniciar sesión con X" (OAuth 1.0a, no API credits used) required for the whole portal; signed 30-day cookie, X tokens not stored.
+- "Mi ficha" for the logged-in account.
+- Admin view (`admin.php`) for `admins`: access log (logins, first and last visit, on the list or not) and "Actualizar datos ahora".
+- Roles (admin / moderador / miembro) and `access_mode` (`any` now, `members` for stage 2).
+- Protected storage (`storage/*.php`) for the data cache and the access log.
+
+### Changed
+- `data.php` now needs a logged-in user, or the `refresh_key` (the Sheet menu keeps working with the same key and URL).
+- Portal page moved from `index.html` to `index.php` + `view.php`; "Ver planilla" link removed.
+
+### Removed
+- Public access to the portal and its data.
+
+### Upgrade note
+- Delete the old `index.html` and `cache/` folder, paste the X keys in `config.php`, and add
+  `https://tu-dominio.com/verificadosx/callback.php` to the X app's Callback URIs (see README).

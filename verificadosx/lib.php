@@ -1,0 +1,493 @@
+<?php
+/**
+ * Portal para Verificados X — shared code (verificadosx-app v1.5.3)
+ * Config, login cookie, "Sign in with X" (OAuth 1.0a), roles, Google Sheet data + cache, access log.
+ */
+if (!defined('VXP')) { http_response_code(404); exit; }
+
+const VXP_VERSION = '1.5.3';
+const VXP_STORAGE = __DIR__ . '/storage';
+const VXP_GUARD   = "<?php http_response_code(404); exit; ?>\n"; // first line of every storage file
+
+date_default_timezone_set('America/Argentina/Buenos_Aires');
+
+/* ------------------------------------------------------------------ config */
+
+function cfg($key = null) {
+  static $c = null;
+  if ($c === null) {
+    if (!is_file(__DIR__ . '/config.php')) {
+      fail('Falta config.php: copiá config-sample.php como config.php y completá las claves.');
+    }
+    $c = require __DIR__ . '/config.php';
+    if (strlen((string)($c['cookie_secret'] ?? '')) < 24 || strpos((string)$c['cookie_secret'], 'PEGAR') === 0) {
+      fail('Falta cookie_secret en config.php: poné un texto largo y aleatorio (24 caracteres o más).');
+    }
+    if (empty($c['api_key']) || strpos($c['api_key'], 'PEGAR') === 0) {
+      fail('Falta configurar API Key y API Secret en config.php.');
+    }
+  }
+  return $key === null ? $c : ($c[$key] ?? null);
+}
+
+function base_url() { return 'https://' . $_SERVER['HTTP_HOST'] . rtrim(dirname($_SERVER['SCRIPT_NAME']), '/') . '/'; }
+function h($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
+function lc($s) { return strtolower(ltrim(trim((string)$s), '@')); }
+
+/* ------------------------------------------------------------------ storage (PHP-guarded JSON) */
+
+function store_read($name) {
+  $f = VXP_STORAGE . '/' . $name . '.php';
+  if (!is_file($f)) return null;
+  $raw = file_get_contents($f);
+  return json_decode(substr($raw, strlen(VXP_GUARD)), true);
+}
+
+function store_write($name, $data) {
+  if (!is_dir(VXP_STORAGE)) @mkdir(VXP_STORAGE, 0755, true);
+  $f = VXP_STORAGE . '/' . $name . '.php';
+  file_put_contents($f, VXP_GUARD . json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
+}
+
+/** Read-modify-write under an exclusive lock. */
+function store_update($name, callable $fn) {
+  if (!is_dir(VXP_STORAGE)) @mkdir(VXP_STORAGE, 0755, true);
+  $lock = fopen(VXP_STORAGE . '/' . $name . '.lock', 'c');
+  flock($lock, LOCK_EX);
+  $data = store_read($name) ?: [];
+  $data = $fn($data);
+  store_write($name, $data);
+  flock($lock, LOCK_UN);
+  fclose($lock);
+  return $data;
+}
+
+/* ------------------------------------------------------------------ login cookie (signed, 30 days) */
+
+const VXP_COOKIE = 'vxp_auth';
+
+function cookie_path() { return rtrim(dirname($_SERVER['SCRIPT_NAME']), '/') . '/'; }
+
+function sign($payload) { return hash_hmac('sha256', $payload, cfg('cookie_secret')); }
+
+function set_auth($user) {
+  $user['exp'] = time() + (int)cfg('session_days') * 86400;
+  $p = rtrim(strtr(base64_encode(json_encode($user)), '+/', '-_'), '=');
+  setcookie(VXP_COOKIE, $p . '.' . sign($p), ['expires' => $user['exp'], 'path' => cookie_path(),
+    'secure' => true, 'httponly' => true, 'samesite' => 'Lax']);
+}
+
+function clear_auth() {
+  setcookie(VXP_COOKIE, '', ['expires' => time() - 3600, 'path' => cookie_path(), 'secure' => true, 'httponly' => true, 'samesite' => 'Lax']);
+}
+
+/** Returns ['id','handle','exp'] or null. */
+function current_user() {
+  $c = $_COOKIE[VXP_COOKIE] ?? '';
+  if (!$c || strpos($c, '.') === false) return null;
+  [$p, $sig] = explode('.', $c, 2);
+  if (!hash_equals(sign($p), $sig)) return null;
+  $u = json_decode(base64_decode(strtr($p, '-_', '+/')), true);
+  if (!$u || empty($u['handle']) || ($u['exp'] ?? 0) < time()) return null;
+  return $u;
+}
+
+/* ------------------------------------------------------------------ roles + access */
+
+function role_of($handle) {
+  $h = lc($handle);
+  if (in_array($h, array_map('lc', (array)cfg('admins')), true)) return 'admin';
+  if (in_array($h, array_map('lc', (array)cfg('moderators')), true)) return 'moderador';
+  return 'miembro';
+}
+
+/** Row of the list for this handle (or null). */
+function find_member($handle, $data) {
+  $h = lc($handle);
+  foreach (($data['rows'] ?? []) as $r) if (lc($r['h']) === $h) return $r;
+  return null;
+}
+
+/** Stage 1: any X account. Stage 2 ('members'): list (not Bajas) + admins + moderators. */
+function may_enter($handle) {
+  if (cfg('access_mode') !== 'members') return true;
+  if (role_of($handle) !== 'miembro') return true;
+  $m = find_member($handle, get_data());
+  return $m && $m['s'] !== 'bajas';
+}
+
+/** Page guard: returns the user, or sends them to the login screen. */
+function require_user() {
+  $u = current_user();
+  if (!$u) { header('Location: ' . base_url()); exit; }
+  if (!may_enter($u['handle'])) { clear_auth(); fail('Tu cuenta @' . $u['handle'] . ' no figura en la lista de Verificados X.'); }
+  $u['role'] = role_of($u['handle']);
+  return $u;
+}
+
+/* ------------------------------------------------------------------ access log */
+
+function log_login($u) {
+  store_update('access', function ($d) use ($u) {
+    $k = lc($u['handle']);
+    $e = $d[$k] ?? ['handle' => $u['handle'], 'id' => $u['id'], 'first' => date('c'), 'logins' => 0, 'last_seen' => null];
+    $e['handle'] = $u['handle'];
+    $e['logins']++;
+    $e['last_login'] = date('c');
+    $e['last_seen'] = date('c');
+    $d[$k] = $e;
+    return $d;
+  });
+}
+
+/** Updates "last seen" at most once an hour per user. */
+function log_seen($u) {
+  $k = lc($u['handle']);
+  $d = store_read('access') ?: [];
+  if (isset($d[$k]['last_seen']) && time() - strtotime($d[$k]['last_seen']) < 3600) return;
+  store_update('access', function ($d) use ($k, $u) {
+    if (!isset($d[$k])) $d[$k] = ['handle' => $u['handle'], 'id' => $u['id'], 'first' => date('c'), 'logins' => 0];
+    $d[$k]['last_seen'] = date('c');
+    return $d;
+  });
+}
+
+/* ------------------------------------------------------------------ OAuth 1.0a ("Sign in with X") */
+
+function oenc($s) { return str_replace('%7E', '~', rawurlencode((string)$s)); }
+
+function oauth_signature($method, $url, array $params, $consumer_secret, $token_secret = '') {
+  $enc = [];
+  foreach ($params as $k => $v) $enc[oenc($k)] = oenc($v);
+  ksort($enc, SORT_STRING);
+  $pairs = [];
+  foreach ($enc as $k => $v) $pairs[] = $k . '=' . $v;
+  $base = strtoupper($method) . '&' . oenc($url) . '&' . oenc(implode('&', $pairs));
+  return base64_encode(hash_hmac('sha1', $base, oenc($consumer_secret) . '&' . oenc($token_secret), true));
+}
+
+function oauth_post($path, array $extra, $token_secret = '') {
+  $url = rtrim(cfg('oauth_host'), '/') . $path;
+  $o = array_merge([
+    'oauth_consumer_key' => cfg('api_key'), 'oauth_nonce' => bin2hex(random_bytes(16)),
+    'oauth_signature_method' => 'HMAC-SHA1', 'oauth_timestamp' => (string)time(), 'oauth_version' => '1.0',
+  ], $extra);
+  $o['oauth_signature'] = oauth_signature('POST', $url, $o, cfg('api_secret'), $token_secret);
+  $parts = [];
+  foreach ($o as $k => $v) $parts[] = oenc($k) . '="' . oenc($v) . '"';
+  $ch = curl_init($url);
+  curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => '', CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20,
+    CURLOPT_HTTPHEADER => ['Authorization: OAuth ' . implode(', ', $parts), 'Content-Type: application/x-www-form-urlencoded']]);
+  $body = curl_exec($ch);
+  $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+  $err = curl_error($ch);
+  curl_close($ch);
+  if ($body === false) fail('No se pudo conectar con X: ' . $err);
+  if ($code !== 200) fail("X respondió $code: " . substr(strip_tags($body), 0, 300));
+  parse_str($body, $out);
+  return $out;
+}
+
+/* ------------------------------------------------------------------ Google Sheet data */
+
+function get_data($force = false) {
+  $c = store_read('data');
+  $ttl = (int)cfg('cache_hours') * 3600;
+  if (!$force && $c && isset($c['fetched']) && time() - $c['fetched'] < $ttl) return $c['data'];
+  try {
+    $data = sheet_fetch(cfg('sheet_id'));
+    if (empty($data['rows'])) throw new Exception('La primera pestaña está vacía.');
+    store_write('data', ['fetched' => time(), 'data' => $data]);
+    return $data;
+  } catch (Exception $e) {
+    if ($c) { $c['data']['stale'] = $e->getMessage(); return $c['data']; }
+    return ['error' => $e->getMessage()];
+  }
+}
+
+function sheet_fetch($id) {
+  $ch = curl_init('https://docs.google.com/spreadsheets/d/' . rawurlencode($id) . '/export?format=xlsx');
+  curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_TIMEOUT => 30,
+    CURLOPT_USERAGENT => 'VerificadosPortal/' . VXP_VERSION]);
+  $body = curl_exec($ch);
+  $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+  $type = (string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
+  curl_close($ch);
+  if ($body === false || $code !== 200 || substr($body, 0, 2) !== 'PK') {
+    throw new Exception(stripos($type, 'html') !== false
+      ? 'La planilla no es pública (compartila como "Cualquiera con el link puede ver").'
+      : ($code ? "Google respondió $code." : 'No se pudo conectar con Google.'));
+  }
+  $tmp = tempnam(sys_get_temp_dir(), 'vx');
+  file_put_contents($tmp, $body);
+  try { [$name, $rows] = xlsx_first_sheet($tmp); } finally { @unlink($tmp); }
+  return build_rows($name, $rows);
+}
+
+function xlsx_col($ref) {
+  if (!preg_match('/^[A-Z]+/', $ref, $m)) return -1;
+  $n = 0;
+  foreach (str_split($m[0]) as $ch) $n = $n * 26 + (ord($ch) - 64);
+  return $n - 1;
+}
+
+function xlsx_text($si) {
+  if (isset($si->t)) return (string)$si->t;
+  $s = '';
+  foreach ($si->r as $r) $s .= (string)$r->t;
+  return $s;
+}
+
+/** [tab name, rows A–H] of the leftmost sheet of an .xlsx file. */
+function xlsx_first_sheet($path) {
+  $zip = new ZipArchive();
+  if ($zip->open($path) !== true) throw new Exception('No se pudo abrir el archivo de Google.');
+  $wb = simplexml_load_string($zip->getFromName('xl/workbook.xml'));
+  $first = $wb->sheets->sheet[0];
+  $name = (string)$first['name'];
+  $rid = (string)$first->attributes('http://schemas.openxmlformats.org/officeDocument/2006/relationships')['id'];
+  $target = '';
+  foreach (simplexml_load_string($zip->getFromName('xl/_rels/workbook.xml.rels'))->Relationship as $rel) {
+    if ((string)$rel['Id'] === $rid) $target = (string)$rel['Target'];
+  }
+  $target = ltrim(preg_replace('#^/?xl/#', '', $target), '/');
+  $strings = [];
+  $ssx = $zip->getFromName('xl/sharedStrings.xml');
+  if ($ssx) foreach (simplexml_load_string($ssx)->si as $si) $strings[] = xlsx_text($si);
+  $sx = simplexml_load_string($zip->getFromName('xl/' . $target));
+  $zip->close();
+  $rows = [];
+  foreach ($sx->sheetData->row as $row) {
+    $vals = array_fill(0, 8, '');
+    foreach ($row->c as $c) {
+      $i = xlsx_col((string)$c['r']);
+      if ($i < 0 || $i > 7) continue;
+      $t = (string)$c['t'];
+      $v = $t === 's' ? ($strings[(int)$c->v] ?? '') : ($t === 'inlineStr' ? xlsx_text($c->is) : (string)$c->v);
+      $vals[$i] = trim($v);
+    }
+    $rows[] = $vals;
+  }
+  return [$name, $rows];
+}
+
+/** Raw rows → portal records. Rows with text only in A ("NUEVOS INGRESOS", "BAJAS") set the section. */
+function build_rows($name, $rows) {
+  $out = [];
+  $sec = 'lista';
+  foreach (array_slice($rows, 1) as $x) {
+    $h = trim(ltrim($x[0], '@'));
+    if ($h === '') continue;
+    if (implode('', array_slice($x, 1)) === '') {
+      $u = mb_strtoupper($h);
+      if (strpos($u, 'NUEVO') !== false) $sec = 'nuevos';
+      elseif (strpos($u, 'BAJA') !== false) $sec = 'bajas';
+      continue;
+    }
+    $out[] = ['h' => $h, 'n' => $x[1], 'u' => $x[2] ?: 'https://x.com/' . $h, 't' => $x[3], 'a' => $x[4],
+      'd' => $x[5], 'f' => $x[6], 'b' => $x[7], 's' => $sec];
+  }
+  return ['tab' => $name, 'updated' => date('c'), 'rows' => $out];
+}
+
+/* ------------------------------------------------------------------ avatars (unavatar.io, cached on this server) */
+
+const VXP_AVATARS = VXP_STORAGE . '/avatars';
+
+function valid_handle($h) { return (bool)preg_match('/^[A-Za-z0-9_]{1,15}$/', (string)$h); }
+function avatar_file($handle) { return VXP_AVATARS . '/' . lc($handle) . '.img'; }
+
+/** Map lc(handle) => version (file mtime) of avatars available on this server. */
+function avatar_index() {
+  $out = [];
+  foreach ((glob(VXP_AVATARS . '/*.img') ?: []) as $f) $out[basename($f, '.img')] = filemtime($f);
+  return $out;
+}
+
+/**
+ * Downloads a few missing/old avatars. Called after a data.php response.
+ * Free unavatar tier: ~25 lookups per day per server IP, so the daily budget is small (config 'avatar_daily', default 20).
+ * Order: missing ones first (Nuevos, then the list, then Bajas), then refresh the oldest (> 30 days).
+ */
+function avatars_tick($data, $max = 3) {
+  $sum = ['ok' => 0, 'none' => 0, 'error' => 0, 'limit' => 0];
+  if (empty($data['rows'])) return $sum;
+  if (!is_dir(VXP_AVATARS)) @mkdir(VXP_AVATARS, 0755, true);
+  $lock = @fopen(VXP_STORAGE . '/avatars.lock', 'c');
+  if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) return $sum; // another request is already working
+  $meta = store_read('avatars') ?: [];
+  $today = date('Y-m-d');
+  if (($meta['day'] ?? '') !== $today) { $meta['day'] = $today; $meta['used'] = 0; }
+  $items = $meta['items'] ?? [];
+  $budget = (int)(cfg('avatar_daily') ?: 20);
+  $now = time();
+  $todo = [];
+  $order = ['nuevos' => 0, 'lista' => 1, 'bajas' => 2];
+  foreach ($data['rows'] as $r) {
+    $k = lc($r['h']);
+    if (!valid_handle($k)) continue;
+    $it = $items[$k] ?? null;
+    if (!$it) $prio = 0;                                                  // never tried
+    elseif ($it['ok'] && $now - $it['at'] > 30 * 86400) $prio = 1;          // refresh monthly
+    elseif (!$it['ok'] && $now - $it['at'] > 7 * 86400) $prio = 2;          // retry "no avatar" weekly
+    else continue;
+    $todo[] = [$prio, $order[$r['s']] ?? 1, $it['at'] ?? 0, $k];
+  }
+  sort($todo);
+  foreach (array_slice($todo, 0, $max) as $t) {
+    if ($meta['used'] >= $budget) break;
+    $k = $t[3];
+    $meta['used']++;
+    $res = avatar_download($k);
+    $sum[$res]++;
+    $meta['last'] = ['at' => date('c'), 'result' => $res, 'handle' => $k];
+    if ($res === 'limit') { $meta['used'] = $budget; break; }
+    if ($res === 'error') continue;                 // network problem: try again another time
+    $items[$k] = ['at' => $now, 'ok' => $res === 'ok'];
+  }
+  $meta['items'] = $items;
+  store_write('avatars', $meta);
+  flock($lock, LOCK_UN);
+  fclose($lock);
+  return $sum;
+}
+
+/** 'ok' | 'none' (account has no avatar / doesn't exist) | 'limit' (rate limited) | 'error' */
+function avatar_download($handle) {
+  $ch = curl_init('https://unavatar.io/x/' . rawurlencode($handle) . '?fallback=false');
+  $hdr = ['Accept: image/*'];
+  if (cfg('unavatar_key')) $hdr[] = 'x-api-key: ' . cfg('unavatar_key');
+  curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_TIMEOUT => 10,
+    CURLOPT_HTTPHEADER => $hdr, CURLOPT_USERAGENT => 'VerificadosPortal/' . VXP_VERSION]);
+  $body = curl_exec($ch);
+  $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+  $type = (string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
+  curl_close($ch);
+  if ($code === 429) return 'limit';
+  if ($code === 404) return 'none';
+  if ($body === false || $code !== 200) return 'error';
+  if (stripos($type, 'image/') !== 0 || strlen($body) > 600000 || !@getimagesizefromstring($body)) return 'none';
+  file_put_contents(avatar_file($handle), $body, LOCK_EX);
+  return 'ok';
+}
+
+
+
+/* ------------------------------------------------------------------ votaciones (Parlamento) */
+
+/*
+ * Each votación is storage/vot-<id>.php: {id, title, status open|closed, created_by, created_at, closed_by, closed_at,
+ * seats: snapshot of the active list when it was opened, ballots: {lc(handle): {v: a|n|b, uid, at}}}.
+ * storage/votaciones.php is the index (newest first), without seats or ballots.
+ * One ballot per seat; a seat can only be used by the X account (id) that first voted with it.
+ */
+const VXP_VOTE_LABEL = ['a' => 'Afirmativo', 'n' => 'Negativo', 'b' => 'Abstención'];
+
+function vote_id_ok($id) { return (bool)preg_match('/^[a-f0-9]{12}$/', (string)$id); }
+function votes_index() { return store_read('votaciones') ?: []; }
+function vote_read($id) { return vote_id_ok($id) ? store_read('vot-' . $id) : null; }
+function can_manage_votes($u) { return in_array($u['role'] ?? role_of($u['handle']), ['admin', 'moderador'], true); }
+
+/** Token for POSTs made by this login (same idea as the admin page). */
+function csrf_token($u, $what) { return hash_hmac('sha256', $what . '|' . $u['handle'] . '|' . $u['exp'], cfg('cookie_secret')); }
+
+/** Index entry of a votación (no seats, no ballots). */
+function vote_meta($v) {
+  return ['id' => $v['id'], 'title' => $v['title'], 'status' => $v['status'], 'created_by' => $v['created_by'],
+    'created_at' => $v['created_at'], 'closed_by' => $v['closed_by'] ?? null, 'closed_at' => $v['closed_at'] ?? null, 'seats' => count($v['seats'])];
+}
+
+/** Totals of a closed votación. Rule: "más de la mitad de los votos emitidos" = Afirmativos > Negativos (abstentions don't count). */
+function vote_totals($v) {
+  $t = ['a' => 0, 'n' => 0, 'b' => 0];
+  foreach ($v['ballots'] as $b) $t[$b['v']]++;
+  $t['voted'] = $t['a'] + $t['n'] + $t['b'];
+  $t['absent'] = count($v['seats']) - $t['voted'];
+  $t['result'] = $t['a'] + $t['n'] === 0 ? 'none' : ($t['a'] > $t['n'] ? 'a' : 'n');
+  return $t;
+}
+
+/** What one user may see of a votación. While open: which seats already voted, not what (plus your own vote). Closed: every seat's vote. */
+function vote_view($v, $u) {
+  $seat = lc($u['handle']);
+  $hasSeat = false;
+  foreach ($v['seats'] as $r) if (lc($r['h']) === $seat) { $hasSeat = true; break; }
+  $b = $v['ballots'][$seat] ?? null;
+  $mine = $b && (string)$b['uid'] === (string)$u['id'] ? $b['v'] : null;
+  $open = $v['status'] === 'open';
+  $out = ['vote' => vote_meta($v), 'seats' => $v['seats'], 'voted' => count($v['ballots']), 'mine' => $mine,
+    'can_vote' => $open && $hasSeat && (!$b || $mine !== null) && !vote_used_elsewhere($v, $u),
+    'has_seat' => $hasSeat, 'manage' => can_manage_votes($u), 'can_delete' => role_of($u['handle']) === 'admin',
+    'av' => (object)avatar_index()];
+  if ($open) {
+    $out['voted_seats'] = array_keys($v['ballots']);
+  } else {
+    $out['totals'] = vote_totals($v);
+    $out['ballots'] = (object)array_map(fn($x) => $x['v'], $v['ballots']);
+  }
+  return $out;
+}
+
+/** True if this X account already voted with a different seat (e.g. it changed its @handle since). */
+function vote_used_elsewhere($v, $u) {
+  $seat = lc($u['handle']);
+  foreach ($v['ballots'] as $k => $b) if ($k !== $seat && (string)$b['uid'] === (string)$u['id']) return true;
+  return false;
+}
+
+/* ------------------------------------------------------------------ light / dark theme */
+
+/**
+ * Goes first in every page's <head>: applies the saved choice before anything is drawn (no flash),
+ * and wires every [data-thm] button. No saved choice = follow the browser.
+ * The button flips the theme on screen; landing back on the browser's own theme forgets the choice (automatic again).
+ */
+function theme_head() {
+  return '<script>(function(){var d=document.documentElement,K="vxp_theme",mq=matchMedia("(prefers-color-scheme: dark)");'
+    . 'function saved(){try{return localStorage.getItem(K)}catch(e){return null}}'
+    . 'var t=saved();if(t==="light"||t==="dark")d.dataset.theme=t;'
+    . 'function cur(){return d.dataset.theme||(mq.matches?"dark":"light")}'
+    . 'function paint(){var c=cur(),auto=!d.dataset.theme,next=c==="dark"?"claro":"oscuro";'
+    . 'document.querySelectorAll("[data-thm]").forEach(function(b){b.dataset.mode=c;b.setAttribute("aria-label","Cambiar a modo "+next);'
+    . 'b.title="Cambiar a modo "+next+(auto?" (ahora: según el navegador)":"")})}'
+    . 'document.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest("[data-thm]");if(!b)return;'
+    . 'var n=cur()==="dark"?"light":"dark",sys=mq.matches?"dark":"light";'
+    . 'if(n===sys){delete d.dataset.theme;try{localStorage.removeItem(K)}catch(x){}}else{d.dataset.theme=n;try{localStorage.setItem(K,n)}catch(x){}}paint()});'
+    . 'mq.addEventListener("change",paint);document.addEventListener("DOMContentLoaded",paint)})()</script>'
+    . '<style>.thm{flex:none;width:40px;height:40px;padding:0;border-radius:999px;border:1px solid var(--thm-line,#8a96a3);background:none;color:inherit;display:inline-grid;place-items:center;cursor:pointer}'
+    . '.thm svg{width:18px;height:18px}.thm .sun{display:none}.thm[data-mode=dark] .sun{display:block}.thm[data-mode=dark] .moon{display:none}'
+    . '.thm:focus-visible{outline:2px solid #1d9bf0;outline-offset:2px}</style>';
+}
+
+/** Theme switch: shows a sun in dark mode (go light) and a moon in light mode (go dark). */
+function theme_button() {
+  return '<button type="button" class="thm" data-thm aria-label="Cambiar tema">'
+    . '<svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>'
+    . '<svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'
+    . '</button>';
+}
+
+/* ------------------------------------------------------------------ pages */
+
+function page($title, $body, $class = 'card') {
+  header('Content-Type: text/html; charset=utf-8');
+  header('X-Frame-Options: DENY');
+  echo '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+    . '<meta name="robots" content="noindex"><title>' . h($title) . '</title>' . theme_head()
+    . '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Inter+Tight:wght@600;700&display=swap">'
+    . '<style>:root{color-scheme:light dark;--thm-line:light-dark(#c3ccd5,#3a4652)}:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}'
+    . 'body{margin:0;min-height:100vh;display:grid;place-items:center;background:light-dark(#eef2f6,#0f1419);color:light-dark(#0f1419,#e7ecf0);font:16px/1.55 Inter,system-ui,sans-serif}'
+    . '.tb{position:fixed;top:14px;right:14px}'
+    . '.card{max-width:460px;margin:24px;padding:36px 32px;border-radius:18px;background:light-dark(#fff,#161d25);border:1px solid light-dark(#d5dbe1,#26313c);text-align:center}'
+    . 'h1{font:700 30px/1.1 "Inter Tight",Inter,sans-serif;margin:0 0 12px}.ck{display:inline-grid;place-items:center;width:.75em;height:.75em;border-radius:50%;background:#1d9bf0;vertical-align:.05em;margin-left:.15em}'
+    . 'p{color:light-dark(#3d4852,#b6c2cc);margin:0 0 20px}.btn{display:inline-flex;align-items:center;gap:10px;min-height:48px;padding:0 24px;border-radius:999px;background:light-dark(#0f1419,#fff);color:light-dark(#fff,#0f1419);font-weight:600;text-decoration:none}'
+    . '.btn:focus-visible{outline:2px solid #1d9bf0;outline-offset:3px}.mute{color:light-dark(#5b6670,#7d8a96);font-size:13px;margin:22px 0 0}</style></head><body>'
+    . '<div class="tb">' . theme_button() . '</div>'
+    . '<div class="' . h($class) . '">' . $body . '<p class="mute">Portal para Verificados X · v' . VXP_VERSION . '</p></div></body></html>';
+  exit;
+}
+
+function fail($msg) {
+  http_response_code(400);
+  page('No se pudo iniciar sesión', '<h1>No se pudo entrar</h1><p>' . h($msg) . '</p><a class="btn" href="./">Volver</a>');
+}
