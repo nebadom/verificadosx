@@ -1,6 +1,6 @@
 # verificadosx-app — Portal para Verificados X
 
-**Version 1.5.4** · PHP 7.4+ with curl, zip and simplexml (standard on Plesk). Replaces the public portal at `/verificadosx`.
+**Version 1.6.0** · PHP 7.4+ with curl, zip and simplexml (standard on Plesk). Replaces the public portal at `/verificadosx`.
 
 ## What it does
 - **Login required** with X (OAuth 1.0a). No "User: Read" call is made, so logins don't use API credits.
@@ -79,3 +79,17 @@ so your settings are never overwritten. Check the CHANGELOG "Upgrade note" for a
   shows every seat's vote and the result: approved if Afirmativos > Negativos (abstentions don't count).
 - **Delete** (admins only) removes the votación and all its votes for good.
 - To back up the votes, download `storage/vot-*.php` and `storage/votaciones.php`.
+
+## Login method: OAuth 1.0a or 2.0 (`'oauth'` in config.php)
+| | `'1.0a'` (default) | `'2.0'` |
+|---|---|---|
+| Cost per login | US$0 (the @handle comes with the login) | ~US$0.01 (one `GET /2/users/me`) |
+| On phones | Opens X's login page in the browser (asks for the X password if the browser isn't signed in to x.com) | Can open the X app directly (one tap if it's signed in) |
+| Keys | `api_key`, `api_secret` (OAuth 1.0a Consumer Keys) | `client_id`, `client_secret` (OAuth 2.0 keys) |
+| Callback URI | `…/verificadosx/callback.php` | the same one |
+
+To try 2.0: in console.x.com → your app → Keys and tokens, copy the OAuth 2.0 **Client ID** and **Client Secret** into
+`config.php`, set `'oauth' => '2.0'`, save, log out of the portal and log in again. To go back, set `'1.0a'`.
+With 2.0 the X token is used once to read your @handle and revoked right away; nothing from X is stored but the ID and @handle.
+Known X issue (reported by Auth0): on some phones with the X app installed, X may stay in the app's feed instead of
+returning to the portal. If that happens, go back to `'1.0a'`.

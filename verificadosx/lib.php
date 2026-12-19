@@ -1,11 +1,11 @@
 <?php
 /**
- * Portal para Verificados X — shared code (verificadosx-app v1.5.4)
+ * Portal para Verificados X — shared code (verificadosx-app v1.6.0)
  * Config, login cookie, "Sign in with X" (OAuth 1.0a), roles, Google Sheet data + cache, access log.
  */
 if (!defined('VXP')) { http_response_code(404); exit; }
 
-const VXP_VERSION = '1.5.4';
+const VXP_VERSION = '1.6.0';
 const VXP_STORAGE = __DIR__ . '/storage';
 const VXP_GUARD   = "<?php http_response_code(404); exit; ?>\n"; // first line of every storage file
 
@@ -23,7 +23,11 @@ function cfg($key = null) {
     if (strlen((string)($c['cookie_secret'] ?? '')) < 24 || strpos((string)$c['cookie_secret'], 'PEGAR') === 0) {
       fail('Falta cookie_secret en config.php: poné un texto largo y aleatorio (24 caracteres o más).');
     }
-    if (empty($c['api_key']) || strpos($c['api_key'], 'PEGAR') === 0) {
+    if (($c['oauth'] ?? '1.0a') === '2.0') {
+      if (empty($c['client_id']) || empty($c['client_secret']) || strpos($c['client_id'], 'PEGAR') === 0) {
+        fail('Falta configurar Client ID y Client Secret (OAuth 2.0) en config.php.');
+      }
+    } elseif (empty($c['api_key']) || strpos($c['api_key'], 'PEGAR') === 0) {
       fail('Falta configurar API Key y API Secret en config.php.');
     }
   }
@@ -186,6 +190,58 @@ function oauth_post($path, array $extra, $token_secret = '') {
   if ($code !== 200) fail("X respondió $code: " . substr(strip_tags($body), 0, 300));
   parse_str($body, $out);
   return $out;
+}
+
+/* ------------------------------------------------------------------ OAuth 2.0 ("Log in with X", PKCE) */
+// Optional, set 'oauth' => '2.0' in config.php. The login itself is free, but knowing who logged in
+// needs GET /2/users/me, billed as one "User: Read" (~US$0.01) per login. The token is revoked right after.
+
+function oauth_mode() { return cfg('oauth') === '2.0' ? '2.0' : '1.0a'; }
+
+function b64url($bin) { return rtrim(strtr(base64_encode($bin), '+/', '-_'), '='); }
+
+function oauth2_authorize_url($state, $verifier) {
+  $q = [
+    'response_type' => 'code', 'client_id' => cfg('client_id'), 'redirect_uri' => base_url() . 'callback.php',
+    'scope' => 'users.read tweet.read', 'state' => $state,
+    'code_challenge' => b64url(hash('sha256', $verifier, true)), 'code_challenge_method' => 'S256',
+  ];
+  return (cfg('oauth2_authorize') ?: 'https://x.com/i/oauth2/authorize') . '?' . http_build_query($q, '', '&', PHP_QUERY_RFC3986);
+}
+
+/** POST to the OAuth 2.0 token endpoints with the confidential client's Basic auth. */
+function oauth2_post($path, array $fields) {
+  $ch = curl_init('https://api.x.com' . $path);
+  curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => http_build_query($fields, '', '&'), CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_TIMEOUT => 20, CURLOPT_HTTPHEADER => ['Content-Type: application/x-www-form-urlencoded',
+    'Authorization: Basic ' . base64_encode(rawurlencode(cfg('client_id')) . ':' . rawurlencode(cfg('client_secret')))]]);
+  $body = curl_exec($ch);
+  $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+  $err = curl_error($ch);
+  curl_close($ch);
+  return [$code, $body, $err];
+}
+
+/** Code → access token → {id, handle}. Throws nothing: calls fail() with a readable message. */
+function oauth2_user($code, $verifier) {
+  [$st, $body, $err] = oauth2_post('/2/oauth2/token', ['grant_type' => 'authorization_code', 'code' => $code,
+    'redirect_uri' => base_url() . 'callback.php', 'code_verifier' => $verifier, 'client_id' => cfg('client_id')]);
+  if ($body === false) fail('No se pudo conectar con X: ' . $err);
+  $t = json_decode($body, true);
+  if ($st !== 200 || empty($t['access_token'])) fail("X respondió $st al pedir el acceso: " . substr(strip_tags($body), 0, 300));
+  $token = $t['access_token'];
+
+  $ch = curl_init('https://api.x.com/2/users/me');
+  curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $token]]);
+  $mb = curl_exec($ch);
+  $mc = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+  curl_close($ch);
+  oauth2_post('/2/oauth2/revoke', ['token' => $token, 'token_type_hint' => 'access_token', 'client_id' => cfg('client_id')]); // best effort
+  $me = json_decode((string)$mb, true);
+  if ($mc !== 200 || empty($me['data']['id']) || empty($me['data']['username'])) {
+    fail("X respondió $mc al pedir tu usuario: " . substr(strip_tags((string)$mb), 0, 300));
+  }
+  return ['id' => (string)$me['data']['id'], 'handle' => (string)$me['data']['username']];
 }
 
 /* ------------------------------------------------------------------ Google Sheet data */

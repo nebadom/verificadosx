@@ -3,6 +3,22 @@
 Project: verificadosx-app (formerly "verificadosx-panel" and "verificadosx-follow-test").
 Format: [Keep a Changelog](https://keepachangelog.com/), versioning: [SemVer](https://semver.org/).
 
+## [1.6.0] - 2026-12-19
+
+### Added
+- Optional OAuth 2.0 login (`'oauth' => '2.0'` in config.php): PKCE + confidential client, scopes `users.read tweet.read`.
+  It can open the X app on phones. It reads the @handle with one `GET /2/users/me` (~US$0.01 per login, "User: Read")
+  and revokes the token right after. OAuth 1.0a stays the default (free).
+- `callback.php` handles both methods, so the X app's Callback URI doesn't change.
+- Clear message when the keys of the selected method are missing.
+
+### Upgrade note
+- Nothing to do to keep OAuth 1.0a. To try 2.0, add to your `config.php` (before `'cookie_secret'`):
+  `'oauth' => '2.0',`
+  `'client_id' => 'YOUR_CLIENT_ID',`
+  `'client_secret' => 'YOUR_CLIENT_SECRET',`
+  (console.x.com → your app → Keys and tokens → OAuth 2.0). Set `'oauth' => '1.0a'` to go back.
+
 ## [1.5.4] - 2026-12-19
 
 ### Added
