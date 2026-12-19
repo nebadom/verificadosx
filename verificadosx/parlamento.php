@@ -1,6 +1,6 @@
 <?php
 /**
- * Portal para Verificados X — Parlamento (verificadosx-app v1.5.3)
+ * Portal para Verificados X — Parlamento (verificadosx-app v1.5.4)
  * parlamento.php        → composition: the active list as a hemicycle of seats, colored by trend (reads data.php)
  * parlamento.php?v=ID   → a votación on the seats it was opened with (reads votos.php)
  * Same login as the portal. Admins and moderators open and close votaciones; members of the list vote.
@@ -96,6 +96,7 @@ main{padding:28px 0 8px}
 main .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:24px 32px}
 .hw{flex:999 1 560px}
 .hemi{position:relative;width:100%;max-width:880px;aspect-ratio:2/1.04;margin:0 auto}
+main.solo .hemi{max-width:1100px}
 .seat{position:absolute;transform:translate(-50%,-50%);aspect-ratio:1;padding:0;border:0;border-radius:50%;background:var(--c);cursor:pointer;transition:opacity .15s}
 .seat.nv{background:none;border:2px solid var(--mute)}
 .seat img{position:absolute;inset:13%;width:74%;height:74%;border-radius:50%;object-fit:cover;background:#0f1419}
@@ -113,6 +114,7 @@ main .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:24px 32px}
 .card{background:#fff;color:#0f1419;border:1px solid light-dark(#d5dbe1,#fff);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:14px}
 .card h3{margin:0;font-size:20px}
 .fh{display:flex;align-items:center;gap:12px}
+.x{flex:none;align-self:flex-start;width:44px;height:44px;margin:-8px -8px 0 0;border:0;border-radius:10px;background:none;color:#4f5b66;font-size:22px;line-height:1;cursor:pointer}.x:hover{background:#eef2f6;color:#0f1419}
 .fav{position:relative;flex:none;width:56px;height:56px;border-radius:50%;display:grid;place-items:center;font-weight:600;font-size:24px;text-transform:uppercase;overflow:hidden}
 .fav img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .ft{flex:1}.ft a{font-family:"Inter Tight",Inter,sans-serif;font-weight:700;font-size:19px;text-decoration:none;color:#0f1419;overflow-wrap:anywhere}.ft a:hover{text-decoration:underline}
@@ -168,14 +170,14 @@ footer{color:var(--mute);font-size:13px;padding:0 0 32px}
 
 <div class="pg">
   <section class="sb<?= $cur ? ' vt' : '' ?>" aria-label="<?= $cur ? 'Resultado' : 'Bancas por bloque' ?>"><div class="wrap" id="sb"></div></section>
-  <main><div class="wrap">
+  <main id="main" class="solo"><div class="wrap">
     <div class="hw">
       <div class="hemi" id="hemi" role="group" aria-label="Recinto"></div>
       <p class="note" id="note">Cargando…</p>
     </div>
-    <div class="side">
+    <div class="side" id="side" hidden>
       <section class="card" id="vbox" hidden aria-live="polite"></section>
-      <aside class="card" id="card" aria-live="polite"><p class="empty">Tocá una banca para ver su ficha.</p></aside>
+      <aside class="card" id="card" aria-label="Ficha del miembro" hidden></aside>
     </div>
   </div></main>
   <div class="strip"><div class="wrap">
@@ -299,22 +301,23 @@ function paint(){
 
 function card(){
   const m=M[st.sel];
-  if(!m){$('card').innerHTML='<p class="empty">Tocá una banca para ver su ficha.</p>';return}
+  if(!m){$('card').innerHTML='';side();return}
   const sec=m.s==='nuevos'?'Nuevo ingreso':'En la lista', col=colOf(m.cat), b=ballot(m);
   const vrow=V&&isOpen()?`<div class="vrow">Voto<b>${hasVoted(m)?'Ya votó':'Todavía no votó'}</b></div>`:V?`<div class="vrow">Voto<b>${b?`<i style="background:${vcol(b)}"></i>${VK[b][0]}`:'No votó'}</b></div>`:'';
   $('card').innerHTML=`<div class="fh"><span class="fav" style="background:${col};color:${light(col)?'#0f1419':'#fff'}" aria-hidden="true">${esc(m.h.charAt(0))}${avatarImg(m)}</span>
-<div class="ft"><a href="${esc(m.u)}" target="_blank" rel="noopener">@${esc(m.h)}</a><small>${esc(m.n)}</small></div></div>
+<div class="ft"><a href="${esc(m.u)}" target="_blank" rel="noopener">@${esc(m.h)}</a><small>${esc(m.n)}</small></div><button type="button" class="x" data-close aria-label="Cerrar ficha" title="Cerrar (Esc)">✕</button></div>
 <div class="fc"><i style="background:${col}"></i><span>${esc(m.cat)}${m.cat!==m.t?` <small style="font-weight:400;color:#5b6670">(en la planilla: ${esc(m.t)||'vacío'})</small>`:''}</span>
 <div class="nav"><button type="button" data-go="-1" aria-label="Banca anterior">‹</button><button type="button" data-go="1" aria-label="Banca siguiente">›</button></div></div>
 ${vrow}
 <dl><div><dt>Ámbito</dt><dd>${m.a&&m.a!=='—'?esc(m.a):'—'}</dd></div><div><dt>Fiabilidad</dt><dd>${esc(m.f)||'—'}</dd></div><div><dt>Sección</dt><dd>${sec}</dd></div></dl>
 <p>${esc(m.d)||'Sin análisis.'}</p>${m.b?`<p class="base">${esc(m.b)}</p>`:''}
 <a class="xbtn" href="${esc(m.u)}" target="_blank" rel="noopener">Ver perfil en X</a>`;
+  side();
 }
 
 /** "Tu voto" while open, and the admin / moderator buttons. */
 function voteBox(){
-  if(!V){$('vbox').hidden=true;return}
+  if(!V){$('vbox').hidden=true;side();return}
   let h='';
   if(isOpen()){
     if(V.can_vote){
@@ -328,7 +331,7 @@ function voteBox(){
     h+=`<div class="mg">${V.manage&&isOpen()?'<button type="button" class="pill" data-act="close">Cerrar votación</button>':''}${V.can_delete?'<button type="button" class="pill danger" data-act="delete">Borrar votación</button>':''}</div>`;
   }
   h+='<p class="err" id="verr" role="alert"></p>';
-  $('vbox').innerHTML=h;$('vbox').hidden=!h.replace('<p class="err" id="verr" role="alert"></p>','');
+  $('vbox').innerHTML=h;$('vbox').hidden=!h.replace('<p class="err" id="verr" role="alert"></p>','');side();
 }
 
 function post(body){
@@ -346,6 +349,21 @@ function step(d){
 }
 
 $('hemi').addEventListener('click',e=>{const b=e.target.closest('.seat');if(!b)return;st.sel=+b.dataset.i;paint();$('card').scrollIntoView({block:'nearest'})});
+
+/** Side column only when it has something (the card, or "Tu voto" / admin buttons); otherwise the chamber takes the width. */
+function side(){
+  const c=$('card').innerHTML==='';$('card').hidden=c;
+  const none=c&&$('vbox').hidden;$('side').hidden=none;$('main').classList.toggle('solo',none);
+}
+/** Close the card: ✕, Esc, or a tap on an empty part of the chamber area. Focus goes back to the seat it showed. */
+function closeCard(){
+  if(st.sel<0)return;
+  const el=seatEls[st.sel];st.sel=-1;paint();
+  if(el&&document.activeElement&&(document.activeElement===document.body||!document.activeElement.isConnected||$('card').contains(document.activeElement)))el.focus({preventScroll:true});
+}
+$('card').addEventListener('click',e=>{if(e.target.closest('[data-close]'))closeCard()});
+$('main').addEventListener('click',e=>{if(!e.target.closest('.seat,.side,a,button,input,summary'))closeCard()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.target.closest('input,textarea')&&st.sel>=0)closeCard()});
 $('card').addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(b)step(+b.dataset.go)});
 $('sb').addEventListener('click',e=>{
   const t=e.target.closest('[data-sbt]');
@@ -410,7 +428,7 @@ function recolor(){
 
 function start(rows){
   build(rows);
-  st.sel=M.findIndex(m=>m.h.toLowerCase()===ME);
+  st.sel=-1;
   st.big=$('hemi').clientWidth*S/100>=22;
   drawBoard();drawSeats();voteBox();ro.observe($('hemi'));
 }

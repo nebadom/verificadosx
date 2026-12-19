@@ -15,15 +15,15 @@ return [
 
   // Who can enter: 'any' = any X account (stage 1) · 'members' = only the list + admins + moderators (stage 2)
   'access_mode' => 'any',
-  'admins'      => ['tu_handle', 'otro_admin'], // @handles without "@"
+  'admins'      => ['Argenpoirot', 'nebadom'],
   'moderators'  => [],               // stage 2
 
   'session_days' => 30,
 
   // Google Sheet (first tab is read). Must be shared as "Anyone with the link can view".
-  'sheet_id'    => 'PEGAR_ID_DE_LA_PLANILLA', // the long ID in the Sheet's URL: docs.google.com/spreadsheets/d/<ID>/edit
+  'sheet_id'    => '14s4qWqQhaM_tZyMorCDFLtIK_pD_YfOSFB1rskPkHI4',
   'cache_hours' => 24,
-  // Secret key for data.php?refresh=… (e.g. an Apps Script menu in the Sheet that refreshes the portal's cache).
+  // Same key as the Sheet's "Actualizar portal en nebadom.com" menu (PORTAL_REFRESH_URL).
   'refresh_key' => 'PEGAR_CLAVE_DEL_MENU_DE_LA_PLANILLA',
 
   // Avatars (unavatar.io, cached on this server). Free tier: ~25 per day per server IP.

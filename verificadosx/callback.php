@@ -1,5 +1,5 @@
 <?php
-/** Portal para Verificados X — step 2: verifier → user_id + screen_name, sets the 30-day cookie (verificadosx-app v1.5.3) */
+/** Portal para Verificados X — step 2: verifier → user_id + screen_name, sets the 30-day cookie (verificadosx-app v1.5.4) */
 define('VXP', true);
 require __DIR__ . '/lib.php';
 session_name('vxp_login');

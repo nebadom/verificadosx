@@ -1,11 +1,11 @@
 <?php
 /**
- * Portal para Verificados X — shared code (verificadosx-app v1.5.3)
+ * Portal para Verificados X — shared code (verificadosx-app v1.5.4)
  * Config, login cookie, "Sign in with X" (OAuth 1.0a), roles, Google Sheet data + cache, access log.
  */
 if (!defined('VXP')) { http_response_code(404); exit; }
 
-const VXP_VERSION = '1.5.3';
+const VXP_VERSION = '1.5.4';
 const VXP_STORAGE = __DIR__ . '/storage';
 const VXP_GUARD   = "<?php http_response_code(404); exit; ?>\n"; // first line of every storage file
 

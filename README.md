@@ -1,6 +1,6 @@
 # verificadosx-app — Portal para Verificados X
 
-**Version 1.5.3** · PHP 7.4+ with curl, zip and simplexml (standard on Plesk). Runs in a folder of any PHP host (e.g. `/verificadosx`); no database.
+**Version 1.5.4** · PHP 7.4+ with curl, zip and simplexml (standard on Plesk). Replaces the public portal at `/verificadosx`.
 
 ## What it does
 - **Login required** with X (OAuth 1.0a). No "User: Read" call is made, so logins don't use API credits.
@@ -18,20 +18,10 @@ so your settings are never overwritten. Check the CHANGELOG "Upgrade note" for a
 
 ## First install
 1. Upload the `verificadosx` folder to `httpdocs/`.
-2. Copy `config-sample.php` as `config.php` and fill it in (X keys, your Sheet's ID, admins, refresh key, a long random `cookie_secret`).
-   Share the Sheet as "Anyone with the link can view" (see Google Sheet format below).
+2. Copy `config-sample.php` as `config.php` and fill it in (X keys, refresh key, a long random `cookie_secret`).
 3. In console.x.com → your app → Settings → Authentication settings → Callback URI, add
-   `https://tu-dominio.com/verificadosx/callback.php` → Save changes. App permissions: **Read**.
-4. Open `https://tu-dominio.com/verificadosx/` → Iniciar sesión con X.
-
-## Google Sheet format
-- The portal always reads the **first tab** (name it by date, e.g. `2026-12-18`, and put the newest list first).
-- Row 1 is the header. Columns A–H: Handle (`@user`), Nombre, URL, Tendencia, Ámbito, Análisis del Perfil,
-  Fiabilidad del análisis (Alta / Media / Baja), Base.
-- A row with text only in column A marks a section: `NUEVOS INGRESOS` (new members, still active) and `BAJAS` (left; shown in the list, no seat in the Parlamento).
-- Tendencia uses 15 fixed categories in five families (Mileista, Derecha, Liberal / libertario, Crítico de Milei, Neutral / sin datos);
-  any other value is grouped with "Sin datos / señal débil".
-- Keep in mind that anyone with the Sheet's ID can open it: don't publish your real `sheet_id`.
+   `https://nebadom.com/verificadosx/callback.php` → Save changes. App permissions: **Read**.
+4. Open `https://nebadom.com/verificadosx/` → Iniciar sesión con X.
 
 ## config.php
 | Setting | What it does |
@@ -42,7 +32,7 @@ so your settings are never overwritten. Check the CHANGELOG "Upgrade note" for a
 | `admins`, `moderators` | @handles without "@". |
 | `session_days` | Login lasts this long (30). |
 | `sheet_id`, `cache_hours` | Google Sheet and how long its data is kept (24 h). |
-| `refresh_key` | Secret key that lets `data.php` refresh the cache on demand (e.g. from an Apps Script menu in the Sheet). |
+| `refresh_key` | Same key as the Sheet menu "Actualizar portal en nebadom.com". Unchanged, so the menu keeps working. |
 | `cookie_secret` | Signs the login cookies (24+ random characters). Changing it logs everyone out. |
 | `avatar_daily` | Avatars downloaded per day (default 20; free unavatar tier is ~25/day per server IP). |
 | `unavatar_key` | Optional unavatar PRO key to load all avatars at once (~US$0.001 each). |
@@ -68,13 +58,14 @@ so your settings are never overwritten. Check the CHANGELOG "Upgrade note" for a
 - 42 px avatar left of each @handle in the list. Until a photo is available, a circle with the initial in the trend's color.
 - The server downloads them from unavatar.io (free, no key) and keeps them in `storage/avatars/`: up to `avatar_daily` per day,
   new members first, then the rest of the list; each one is refreshed after 30 days. ~240 accounts take about 10–12 days.
-- Downloads happen right after a visitor loads the list (up to 3 per visit), so nobody waits for them. Visitors get the photos from your own server only.
+- Downloads happen right after a visitor loads the list (up to 3 per visit), so nobody waits for them. Visitors get the photos from nebadom.com only.
 - **Admin → Cargar avatares ahora** downloads the rest of today's quota at once and shows the status (saved, used today, last result).
 
 ## Parlamento
 - One seat per account of the current list (Nuevos included, Bajas excluded). The number of seats follows the list.
 - Seats are grouped left to right: the largest family first, and inside each family its categories from largest to smallest.
 - Tap a family or a category in the scoreboard to highlight its seats; tap a seat for its card. ‹ › walk through the seats being shown.
+  Close the card with ✕, Esc or a tap on an empty area; with no card open the chamber uses the full width.
 - On a computer each seat shows the member's avatar (once downloaded, see Avatars) inside a ring in the category color.
   On phones the seats are too small for photos and show the color only.
 - No new settings and no extra calls to X or unavatar: it uses the same `data.php` as the portal.
@@ -88,6 +79,3 @@ so your settings are never overwritten. Check the CHANGELOG "Upgrade note" for a
   shows every seat's vote and the result: approved if Afirmativos > Negativos (abstentions don't count).
 - **Delete** (admins only) removes the votación and all its votes for good.
 - To back up the votes, download `storage/vot-*.php` and `storage/votaciones.php`.
-
-## License
-MIT © 2026 [nebadom](https://github.com/nebadom). See [LICENSE](LICENSE).

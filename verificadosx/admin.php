@@ -1,5 +1,5 @@
 <?php
-/** Portal para Verificados X — admin view: who logged in, when, and whether they are on the list (verificadosx-app v1.5.3) */
+/** Portal para Verificados X — admin view: who logged in, when, and whether they are on the list (verificadosx-app v1.5.4) */
 define('VXP', true);
 require __DIR__ . '/lib.php';
 $u = require_user();

@@ -1,6 +1,6 @@
 <?php
 /**
- * Portal para Verificados X — votaciones API for the Parlamento (verificadosx-app v1.5.3)
+ * Portal para Verificados X — votaciones API for the Parlamento (verificadosx-app v1.5.4)
  * GET  votos.php?id=ID      → one votación, as this user may see it (see vote_view)
  * GET  votos.php            → list of votaciones (newest first)
  * POST action=create|vote|close|delete with csrf (from parlamento.php)

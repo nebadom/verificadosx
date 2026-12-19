@@ -1,5 +1,5 @@
 <?php
-/** Portal para Verificados X — serves a cached avatar: avatar.php?h=handle (verificadosx-app v1.5.3) */
+/** Portal para Verificados X — serves a cached avatar: avatar.php?h=handle (verificadosx-app v1.5.4) */
 define('VXP', true);
 require __DIR__ . '/lib.php';
 $h = (string)($_GET['h'] ?? '');

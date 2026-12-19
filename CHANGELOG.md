@@ -3,6 +3,17 @@
 Project: verificadosx-app (formerly "verificadosx-panel" and "verificadosx-follow-test").
 Format: [Keep a Changelog](https://keepachangelog.com/), versioning: [SemVer](https://semver.org/).
 
+## [1.5.4] - 2026-12-19
+
+### Added
+- Parlamento: the member card closes with its ✕ button, the Esc key, or a tap on an empty part of the chamber area.
+  Focus goes back to the seat it showed.
+
+### Changed
+- The Parlamento opens with no card: tap a seat to see it (your own seat keeps its light-blue ring).
+- While no card is open, the chamber takes the full width (bigger seats on a computer). During an open votación
+  "Tu voto" and the admin buttons stay visible on the side, card or no card.
+
 ## [1.5.3] - 2026-12-18
 
 ### Changed
@@ -122,7 +133,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: [SemVer](ht
 
 ### Upgrade note
 - Keep your current `config.php` (don't overwrite it).
-- Add `https://tu-dominio.com/verificadosx/test-follow/callback.php` to the X app's Callback URIs. Set a spending limit before testing.
+- Add `https://nebadom.com/verificadosx/test-follow/callback.php` to the X app's Callback URIs. Set a spending limit before testing.
 
 ## [1.0.0] - 2026-12-17
 
@@ -142,4 +153,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: [SemVer](ht
 
 ### Upgrade note
 - Delete the old `index.html` and `cache/` folder, paste the X keys in `config.php`, and add
-  `https://tu-dominio.com/verificadosx/callback.php` to the X app's Callback URIs (see README).
+  `https://nebadom.com/verificadosx/callback.php` to the X app's Callback URIs (see README).
