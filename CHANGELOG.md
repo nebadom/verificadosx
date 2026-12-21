@@ -3,6 +3,16 @@
 Project: verificadosx-app (formerly "verificadosx-panel" and "verificadosx-follow-test").
 Format: [Keep a Changelog](https://keepachangelog.com/), versioning: [SemVer](https://semver.org/).
 
+## [1.6.3] - 2026-12-21
+
+### Fixed
+- Admin "Cargar avatares ahora" could take longer than the web server's ~60 s limit and show "504 Gateway Time-out".
+  It now waits at most 10 s for another running download and starts no new download after ~25 s, so the page
+  answers in under ~45 s. If accounts are still pending, press the button again.
+
+### Changed
+- Timeout per avatar: 20 s (was 25 s in 1.6.1–1.6.2).
+
 ## [1.6.2] - 2026-12-21
 
 ### Fixed

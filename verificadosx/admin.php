@@ -1,5 +1,5 @@
 <?php
-/** Portal para Verificados X — admin view: who logged in, when, and whether they are on the list (verificadosx-app v1.6.2) */
+/** Portal para Verificados X — admin view: who logged in, when, and whether they are on the list (verificadosx-app v1.6.3) */
 define('VXP', true);
 require __DIR__ . '/lib.php';
 $u = require_user();
@@ -11,10 +11,10 @@ $msg = '';
 $post = $_SERVER['REQUEST_METHOD'] === 'POST' && hash_equals($csrf, (string)($_POST['csrf'] ?? ''));
 if ($post && ($_POST['do'] ?? '') === 'avatars') {
   @set_time_limit(300);
-  $s = avatars_tick(get_data(), 100, 30);
+  $s = avatars_tick(get_data(), 100, 10, 45);  // keeps the page under ~45 s
   $msg = $s['busy'] ? 'Hay otra descarga de avatares en curso. Probá de nuevo en un minuto.'
        : 'Avatares: ' . $s['ok'] . ' descargados, ' . $s['none'] . ' sin foto, ' . $s['error'] . ' con error'
-         . ($s['limit'] ? ', unavatar avisó que se llegó al límite del día' : '') . '.';
+         . ($s['limit'] ? ', unavatar frenó las descargas por hoy' : '') . '. Si quedan pendientes, tocá el botón de nuevo.';
 } elseif ($post) {
   $d = get_data(true);
   $msg = isset($d['error']) || isset($d['stale']) ? 'No se pudo actualizar: ' . ($d['error'] ?? $d['stale'])

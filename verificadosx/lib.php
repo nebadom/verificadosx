@@ -1,11 +1,11 @@
 <?php
 /**
- * Portal para Verificados X — shared code (verificadosx-app v1.6.2)
+ * Portal para Verificados X — shared code (verificadosx-app v1.6.3)
  * Config, login cookie, "Sign in with X" (OAuth 1.0a), roles, Google Sheet data + cache, access log.
  */
 if (!defined('VXP')) { http_response_code(404); exit; }
 
-const VXP_VERSION = '1.6.2';
+const VXP_VERSION = '1.6.3';
 const VXP_STORAGE = __DIR__ . '/storage';
 const VXP_GUARD   = "<?php http_response_code(404); exit; ?>\n"; // first line of every storage file
 
@@ -365,7 +365,12 @@ function avatar_index() {
  * Free unavatar tier: ~25 lookups per day per server IP, so the daily budget is small (config 'avatar_daily', default 20).
  * Order: missing ones first (Nuevos, then the list, then Bajas), then refresh the oldest (> 30 days).
  */
-function avatars_tick($data, $max = 3, $wait = 0) {
+/**
+ * $max downloads at most; $wait seconds to wait for another running download; $deadline seconds in total
+ * (no new download starts after it, so a page never hits the web server's ~60 s timeout).
+ */
+function avatars_tick($data, $max = 3, $wait = 0, $deadline = 45) {
+  $t0 = time();
   $sum = ['ok' => 0, 'none' => 0, 'error' => 0, 'limit' => 0, 'busy' => 0];
   if (empty($data['rows'])) return $sum;
   if (!is_dir(VXP_AVATARS)) @mkdir(VXP_AVATARS, 0755, true);
@@ -402,6 +407,7 @@ function avatars_tick($data, $max = 3, $wait = 0) {
   sort($todo);
   foreach (array_slice($todo, 0, $max) as $t) {
     if ($meta['used'] >= $budget) break;
+    if (time() - $t0 > $deadline - 20) break;      // not enough time left for one more (up to 20 s) download
     $k = $t[3];
     $meta['used']++;
     [$res, $why] = avatar_download($k);
@@ -430,7 +436,7 @@ function avatar_download($handle) {
   $hdr = ['Accept: image/*'];
   if (cfg('unavatar_key')) $hdr[] = 'x-api-key: ' . cfg('unavatar_key');
   curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_CONNECTTIMEOUT => 8,
-    CURLOPT_TIMEOUT => 25, CURLOPT_HTTPHEADER => $hdr, CURLOPT_USERAGENT => 'VerificadosPortal/' . VXP_VERSION]);
+    CURLOPT_TIMEOUT => 20, CURLOPT_HTTPHEADER => $hdr, CURLOPT_USERAGENT => 'VerificadosPortal/' . VXP_VERSION]);
   $body = curl_exec($ch);
   $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
   $type = (string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
