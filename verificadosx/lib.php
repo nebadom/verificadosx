@@ -1,11 +1,11 @@
 <?php
 /**
- * Portal para Verificados X — shared code (verificadosx-app v1.7.1)
+ * Portal para Verificados X — shared code (verificadosx-app v1.8.0)
  * Config, login cookie, "Sign in with X" (OAuth 1.0a), roles, Google Sheet data + cache, access log.
  */
 if (!defined('VXP')) { http_response_code(404); exit; }
 
-const VXP_VERSION = '1.7.1';
+const VXP_VERSION = '1.8.0';
 const VXP_STORAGE = __DIR__ . '/storage';
 const VXP_GUARD   = "<?php http_response_code(404); exit; ?>\n"; // first line of every storage file
 
@@ -396,7 +396,8 @@ function avatars_tick($data, $max = 3, $wait = 0, $deadline = 45) {
     $k = lc($r['h']);
     if (!valid_handle($k)) continue;
     $it = $items[$k] ?? null;
-    if (!$it) $prio = 0;                                                        // never tried
+    if (!empty($it['force'])) $prio = -1;                                       // marked by an admin: first
+    elseif (!$it) $prio = 0;                                                    // never tried
     elseif (!empty($it['err'])) {                                               // failed: back off 1h, 2h, 4h… up to 7 days
       if ($now - $it['at'] < min(7 * 86400, 3600 * (2 ** min(8, max(0, (int)$it['fails'] - 1))))) continue;
       $prio = 3;
@@ -418,14 +419,7 @@ function avatars_tick($data, $max = 3, $wait = 0, $deadline = 45) {
     $stop = false;
     foreach (avatar_download_many($batch) as $k => [$res, $why, $info]) {   // all at once, in parallel
       $sum[$res]++;
-      if ($res !== 'ok') avatar_log($k, $res, $why, $info);
-      $meta['last'] = ['at' => date('c'), 'result' => $res, 'handle' => $k, 'why' => $why];
-      if ($res === 'limit') { $stop = true; continue; }    // don't mark the account: it wasn't its fault
-      if ($res === 'error') {                              // remember it so it doesn't block the queue
-        $items[$k] = ['at' => $now, 'ok' => false, 'err' => true, 'fails' => (int)($items[$k]['fails'] ?? 0) + 1, 'why' => $why];
-        continue;
-      }
-      $items[$k] = ['at' => $now, 'ok' => $res === 'ok'];
+      if (avatar_apply($meta, $items, $k, $res, $why, $info, $now)) $stop = true;
     }
     if ($stop) { $meta['used'] = $budget; break; }
   }
@@ -447,6 +441,87 @@ function avatar_curl($handle) {
   curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_CONNECTTIMEOUT => 8,
     CURLOPT_TIMEOUT => 20, CURLOPT_HTTPHEADER => $hdr, CURLOPT_USERAGENT => 'VerificadosPortal/' . VXP_VERSION]);
   return $ch;
+}
+
+/** Records one download result in the avatar state. Returns true when unavatar asked to stop for today. */
+function avatar_apply(&$meta, &$items, $k, $res, $why, $info, $now) {
+  if ($res !== 'ok') avatar_log($k, $res, $why, $info);
+  $meta['last'] = ['at' => date('c'), 'result' => $res, 'handle' => $k, 'why' => $why];
+  if ($res === 'limit') return true;                     // don't mark the account: it wasn't its fault
+  if ($res === 'error') {                                // remember it so it doesn't block the queue
+    $items[$k] = ['at' => $now, 'ok' => false, 'err' => true, 'fails' => (int)($items[$k]['fails'] ?? 0) + 1, 'why' => $why];
+    return false;
+  }
+  $items[$k] = ['at' => $now, 'ok' => $res === 'ok'];   // also clears a 'force' mark
+  return false;
+}
+
+/** "@a, b c" → ['a', 'b', 'c'] (lowercase, valid X handles only, no repeats). */
+function parse_handles($text) {
+  $out = [];
+  foreach (preg_split('/[\s,;]+/', (string)$text) as $h) {
+    $h = lc($h);
+    if ($h !== '' && valid_handle($h)) $out[$h] = true;
+  }
+  return array_keys($out);
+}
+
+/**
+ * Admin: refresh the avatars of some accounts. $now = true downloads them right away (batches in parallel,
+ * counted in today's quota, page under ~45 s); false marks them to go first in the queue.
+ * Returns ['busy' => bool, 'rows' => [[handle, label]]]. Accounts not in this week's list are skipped.
+ */
+function avatars_force(array $handles, $data, $now) {
+  $inList = [];
+  foreach (($data['rows'] ?? []) as $r) $inList[lc($r['h'])] = $r['h'];
+  $rows = [];
+  $go = [];
+  foreach ($handles as $h) {
+    if (!isset($inList[$h])) $rows[$h] = [$h, 'no está en la lista de esta semana'];
+    else $go[] = $h;
+  }
+  if (!$go) return ['busy' => false, 'rows' => array_values($rows)];
+
+  $lock = @fopen(VXP_STORAGE . '/avatars.lock', 'c');
+  $until = time() + 10;
+  while (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+    if (!$lock || time() >= $until) { if ($lock) fclose($lock); return ['busy' => true, 'rows' => array_values($rows)]; }
+    usleep(500000);
+  }
+  if (!is_dir(VXP_AVATARS)) @mkdir(VXP_AVATARS, 0755, true);
+  $meta = store_read('avatars') ?: [];
+  if (($meta['day'] ?? '') !== date('Y-m-d')) { $meta['day'] = date('Y-m-d'); $meta['used'] = 0; }
+  $items = $meta['items'] ?? [];
+  $t0 = time();
+
+  if (!$now) {
+    foreach ($go as $h) { $items[$h] = ($items[$h] ?? ['at' => 0, 'ok' => false]) + []; $items[$h]['force'] = true; $rows[$h] = [$inList[$h], 'primera en la cola']; }
+  } else {
+    $labels = ['ok' => 'actualizada ✓', 'none' => 'sin foto', 'error' => 'error con unavatar', 'limit' => 'unavatar frenó las descargas por hoy'];
+    $batchSize = (int)(cfg('avatar_batch') ?: 10);
+    while ($go) {
+      if (time() - $t0 > 25) {                           // no time for another batch: queue the rest
+        foreach ($go as $h) { $items[$h] = ($items[$h] ?? ['at' => 0, 'ok' => false]); $items[$h]['force'] = true; $rows[$h] = [$inList[$h], 'quedó primera en la cola (no hubo tiempo)']; }
+        break;
+      }
+      $batch = array_splice($go, 0, $batchSize);
+      $meta['used'] += count($batch);
+      $stop = false;
+      foreach (avatar_download_many($batch) as $h => [$res, $why, $info]) {
+        if (avatar_apply($meta, $items, $h, $res, $why, $info, time())) $stop = true;
+        $rows[$h] = [$inList[$h], $labels[$res] . ($res === 'ok' ? '' : ' [' . $why . ']')];
+      }
+      if ($stop) {
+        foreach ($go as $h) { $items[$h] = ($items[$h] ?? ['at' => 0, 'ok' => false]); $items[$h]['force'] = true; $rows[$h] = [$inList[$h], 'quedó primera en la cola (unavatar frenó por hoy)']; }
+        break;
+      }
+    }
+  }
+  $meta['items'] = $items;
+  store_write('avatars', $meta);
+  flock($lock, LOCK_UN);
+  fclose($lock);
+  return ['busy' => false, 'rows' => array_values($rows)];
 }
 
 /** Turns a finished curl handle into [result, detail, info] and saves the image when it's one. */

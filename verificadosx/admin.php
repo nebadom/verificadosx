@@ -1,5 +1,5 @@
 <?php
-/** Portal para Verificados X — admin view: who logged in, when, and whether they are on the list (verificadosx-app v1.7.1) */
+/** Portal para Verificados X — admin view: who logged in, when, and whether they are on the list (verificadosx-app v1.8.0) */
 define('VXP', true);
 require __DIR__ . '/lib.php';
 $u = require_user();
@@ -25,6 +25,18 @@ if ($post && ($_POST['do'] ?? '') === 'avatars') {
   $msg = $s['busy'] ? 'Hay otra descarga de avatares en curso. Probá de nuevo en un minuto.'
        : 'Avatares: ' . $s['ok'] . ' descargados, ' . $s['none'] . ' sin foto, ' . $s['error'] . ' con error'
          . ($s['limit'] ? ', unavatar frenó las descargas por hoy' : '') . '. Si quedan pendientes, tocá el botón de nuevo.';
+} elseif ($post && in_array($_POST['do'] ?? '', ['avforce_now', 'avforce_queue'], true)) {
+  @set_time_limit(300);
+  $forceText = (string)($_POST['handles'] ?? '');
+  $hs = parse_handles($forceText);
+  if (!$hs) {
+    $msg = 'Escribí al menos un @handle.';
+  } else {
+    $fr = avatars_force(array_slice($hs, 0, 100), get_data(), $_POST['do'] === 'avforce_now');
+    $msg = $fr['busy'] ? 'Hay otra descarga de avatares en curso. Probá de nuevo en un minuto.'
+         : ($_POST['do'] === 'avforce_now' ? 'Actualización de avatares:' : 'Marcados para ir primero en la cola:');
+    $forceRows = $fr['rows'];
+  }
 } elseif ($post) {
   $d = get_data(true);
   $msg = isset($d['error']) || isset($d['stale']) ? 'No se pudo actualizar: ' . ($d['error'] ?? $d['stale'])
@@ -78,6 +90,9 @@ button{font:inherit;font-weight:600;min-height:44px;padding:0 18px;border-radius
 .scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;margin:8px 0 40px}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 th{font-size:13px;color:var(--mute);font-weight:600}td small{color:var(--mute)}td a{color:var(--acc);font-weight:600;text-decoration:none}.n{text-align:right}
 .ver{font-size:13px;opacity:.75;margin-top:4px}
+.force{display:grid;gap:8px;max-width:640px;margin:0 0 8px}.force label{font-size:13px;opacity:.75}
+.force textarea{font:inherit;font-size:16px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);resize:vertical}
+.force-res{margin:6px 0 24px;padding-left:18px;font-size:14px}.force-res li{margin:2px 0}
 </style></head><body>
 <header><div class="wrap"><div><h1>Admin</h1><p>Sesión: @<?= h($u['handle']) ?> · <a href="./">Volver al portal</a> · <a href="parlamento.php">Parlamento</a> · <a href="logout.php">Salir</a></p>
 <p class="ver">Código v<?= h(VXP_VERSION) ?> · config.php modificado <?= h(date('d/m/Y H:i', filemtime(__DIR__ . '/config.php'))) ?> · login OAuth <?= h(oauth_mode()) ?> · avatares por día <?= (int)$avBudget ?></p></div><?= theme_button() ?></div></header>
@@ -95,6 +110,19 @@ th{font-size:13px;color:var(--mute);font-weight:600}td small{color:var(--mute)}t
 <p class="note">Avatares: <b><?= $avCount ?></b> guardados · hoy se usaron <b><?= $avUsed ?></b> de <?= $avBudget ?>
 <?php if ($avRetry): ?> · <b><?= $avRetry ?></b> para reintentar más tarde<?php endif; ?>
 <?php if ($avLast): ?> · última descarga: @<?= h($avLast['handle']) ?>, <?= h($avLabels[$avLast['result']] ?? $avLast['result']) ?><?= !empty($avLast['why']) ? ' [' . h($avLast['why']) . ']' : '' ?> (<?= h($fmt($avLast['at'])) ?>)<?php endif; ?><?php if ($avLogN): ?> · <a href="admin.php?log=avatars">Descargar log de fallos (<?= $avLogN ?>)</a><?php endif; ?></p>
+<h2>Actualizar avatares puntuales</h2>
+<form method="post" class="force">
+  <input type="hidden" name="csrf" value="<?= h($csrf) ?>">
+  <label for="handles">@handles separados por espacio, coma o renglón (con o sin @)</label>
+  <textarea id="handles" name="handles" rows="3" placeholder="@teocanna, termo200 ttrending48"><?= h($forceText ?? '') ?></textarea>
+  <div class="acts">
+    <button name="do" value="avforce_now">Actualizar ahora</button>
+    <button name="do" value="avforce_queue">Poner primero en la cola</button>
+  </div>
+</form>
+<?php if (!empty($forceRows)): ?>
+<ul class="force-res"><?php foreach ($forceRows as [$fh, $fl]): ?><li><b>@<?= h($fh) ?></b>: <?= h($fl) ?></li><?php endforeach; ?></ul>
+<?php endif; ?>
 <h2>Accesos</h2>
 <?php if (!$log): ?><p>Todavía no entró nadie.</p><?php else: ?>
 <div class="scroll"><table><thead><tr><th>Cuenta</th><th>En la lista</th><th class="n">Logins</th><th>Primera vez</th><th>Última visita</th></tr></thead>

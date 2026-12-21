@@ -3,6 +3,16 @@
 Project: verificadosx-app (formerly "verificadosx-panel" and "verificadosx-follow-test").
 Format: [Keep a Changelog](https://keepachangelog.com/), versioning: [SemVer](https://semver.org/).
 
+## [1.8.0] - 2026-12-21
+
+### Added
+- Admin → "Actualizar avatares puntuales": a text box for @handles (space, comma or new line, with or without @)
+  and two buttons:
+  - "Actualizar ahora": downloads those avatars right away (batches of 10 in parallel, counted in today's quota,
+    page under ~45 s; anything left goes first in the queue) and lists the result for each account.
+  - "Poner primero en la cola": the next downloads (visits or "Cargar avatares ahora") start with them.
+  Accounts not in this week's list are skipped and reported.
+
 ## [1.7.1] - 2026-12-21
 
 ### Added
