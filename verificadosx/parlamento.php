@@ -1,6 +1,6 @@
 <?php
 /**
- * Portal para Verificados X — Parlamento (verificadosx-app v1.6.0)
+ * Portal para Verificados X — Parlamento (verificadosx-app v1.6.1)
  * parlamento.php        → composition: the active list as a hemicycle of seats, colored by trend (reads data.php)
  * parlamento.php?v=ID   → a votación on the seats it was opened with (reads votos.php)
  * Same login as the portal. Admins and moderators open and close votaciones; members of the list vote.

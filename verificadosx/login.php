@@ -1,6 +1,6 @@
 <?php
 /**
- * Portal para Verificados X — step 1 of "Sign in with X" (verificadosx-app v1.6.0)
+ * Portal para Verificados X — step 1 of "Sign in with X" (verificadosx-app v1.6.1)
  * OAuth 1.0a (default): request token → api.x.com/oauth/authenticate.
  * OAuth 2.0 ('oauth' => '2.0' in config.php): PKCE → x.com/i/oauth2/authorize.
  */

@@ -1,6 +1,6 @@
 # verificadosx-app — Portal para Verificados X
 
-**Version 1.6.0** · PHP 7.4+ with curl, zip and simplexml (standard on Plesk). Replaces the public portal at `/verificadosx`.
+**Version 1.6.1** · PHP 7.4+ with curl, zip and simplexml (standard on Plesk). Replaces the public portal at `/verificadosx`.
 
 ## What it does
 - **Login required** with X (OAuth 1.0a). No "User: Read" call is made, so logins don't use API credits.

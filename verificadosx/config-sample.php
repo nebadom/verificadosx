@@ -7,18 +7,22 @@
 if (!defined('VXP')) { http_response_code(404); exit; }
 
 return [
-  // X app (console.x.com > your app > Keys and tokens > OAuth 1.0a "Consumer Keys").
-  // Never share them.
-  'api_key'    => 'PEGAR_API_KEY_ACA',
-  'api_secret' => 'PEGAR_API_SECRET_ACA',
-  'oauth_host' => 'https://api.x.com', // if login fails with 404: 'https://api.twitter.com'
+  // ---- X login
+  // Method: '2.0' (can open the X app on phones; ~US$0.01 per login for GET /2/users/me)
+  //      or '1.0a' (free: the @handle comes with the login; opens X's page in the browser).
+  'oauth'         => '2.0',
 
-  // Login method: '1.0a' (default: free, the @handle comes with the login) or
-  // '2.0' (can open the X app on phones; ~US$0.01 per login for GET /2/users/me).
-  'oauth'         => '1.0a',
-  // OAuth 2.0 keys (console.x.com > your app > Keys and tokens > OAuth 2.0 "Client ID" / "Client Secret"). Only for '2.0'.
+  // OAuth 2.0 keys: console.x.com > your app > Keys and tokens > OAuth 2.0 "Client ID" / "Client Secret".
   'client_id'     => 'PEGAR_CLIENT_ID_ACA',
   'client_secret' => 'PEGAR_CLIENT_SECRET_ACA',
+
+  // OAuth 1.0a keys: console.x.com > your app > Keys and tokens > OAuth 1.0a "Consumer Keys".
+  // Keep them even if you use 2.0, so you can switch back by changing 'oauth' only.
+  'api_key'       => 'PEGAR_API_KEY_ACA',
+  'api_secret'    => 'PEGAR_API_SECRET_ACA',
+  'oauth_host'    => 'https://api.x.com', // 1.0a only. If login fails with 404: 'https://api.twitter.com'
+
+  // Never share any of these keys.
 
   // Who can enter: 'any' = any X account (stage 1) · 'members' = only the list + admins + moderators (stage 2)
   'access_mode' => 'any',

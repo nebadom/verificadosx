@@ -1,11 +1,11 @@
 <?php
 /**
- * Portal para Verificados X — shared code (verificadosx-app v1.6.0)
+ * Portal para Verificados X — shared code (verificadosx-app v1.6.1)
  * Config, login cookie, "Sign in with X" (OAuth 1.0a), roles, Google Sheet data + cache, access log.
  */
 if (!defined('VXP')) { http_response_code(404); exit; }
 
-const VXP_VERSION = '1.6.0';
+const VXP_VERSION = '1.6.1';
 const VXP_STORAGE = __DIR__ . '/storage';
 const VXP_GUARD   = "<?php http_response_code(404); exit; ?>\n"; // first line of every storage file
 
@@ -24,10 +24,10 @@ function cfg($key = null) {
       fail('Falta cookie_secret en config.php: poné un texto largo y aleatorio (24 caracteres o más).');
     }
     if (($c['oauth'] ?? '1.0a') === '2.0') {
-      if (empty($c['client_id']) || empty($c['client_secret']) || strpos($c['client_id'], 'PEGAR') === 0) {
+      if (empty($c['client_id']) || empty($c['client_secret']) || preg_match('/^(PEGAR|TU_)/', (string)$c['client_id']) || preg_match('/^(PEGAR|TU_)/', (string)$c['client_secret'])) {
         fail('Falta configurar Client ID y Client Secret (OAuth 2.0) en config.php.');
       }
-    } elseif (empty($c['api_key']) || strpos($c['api_key'], 'PEGAR') === 0) {
+    } elseif (empty($c['api_key']) || preg_match('/^(PEGAR|TU_)/', (string)$c['api_key'])) {
       fail('Falta configurar API Key y API Secret en config.php.');
     }
   }
@@ -365,12 +365,18 @@ function avatar_index() {
  * Free unavatar tier: ~25 lookups per day per server IP, so the daily budget is small (config 'avatar_daily', default 20).
  * Order: missing ones first (Nuevos, then the list, then Bajas), then refresh the oldest (> 30 days).
  */
-function avatars_tick($data, $max = 3) {
-  $sum = ['ok' => 0, 'none' => 0, 'error' => 0, 'limit' => 0];
+function avatars_tick($data, $max = 3, $wait = 0) {
+  $sum = ['ok' => 0, 'none' => 0, 'error' => 0, 'limit' => 0, 'busy' => 0];
   if (empty($data['rows'])) return $sum;
   if (!is_dir(VXP_AVATARS)) @mkdir(VXP_AVATARS, 0755, true);
   $lock = @fopen(VXP_STORAGE . '/avatars.lock', 'c');
-  if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) return $sum; // another request is already working
+  if (!$lock) { $sum['error']++; return $sum; }
+  // Another request may be downloading: background ticks give up at once; the admin button waits up to $wait seconds.
+  $until = time() + $wait;
+  while (!flock($lock, LOCK_EX | LOCK_NB)) {
+    if (time() >= $until) { fclose($lock); $sum['busy'] = 1; return $sum; }
+    usleep(500000);
+  }
   $meta = store_read('avatars') ?: [];
   $today = date('Y-m-d');
   if (($meta['day'] ?? '') !== $today) { $meta['day'] = $today; $meta['used'] = 0; }
@@ -383,9 +389,13 @@ function avatars_tick($data, $max = 3) {
     $k = lc($r['h']);
     if (!valid_handle($k)) continue;
     $it = $items[$k] ?? null;
-    if (!$it) $prio = 0;                                                  // never tried
-    elseif ($it['ok'] && $now - $it['at'] > 30 * 86400) $prio = 1;          // refresh monthly
-    elseif (!$it['ok'] && $now - $it['at'] > 7 * 86400) $prio = 2;          // retry "no avatar" weekly
+    if (!$it) $prio = 0;                                                        // never tried
+    elseif (!empty($it['err'])) {                                               // failed: back off 1h, 2h, 4h… up to 7 days
+      if ($now - $it['at'] < min(7 * 86400, 3600 * (2 ** min(8, max(0, (int)$it['fails'] - 1))))) continue;
+      $prio = 3;
+    }
+    elseif ($it['ok'] && $now - $it['at'] > 30 * 86400) $prio = 1;              // refresh monthly
+    elseif (!$it['ok'] && $now - $it['at'] > 7 * 86400) $prio = 2;              // retry "no avatar" weekly
     else continue;
     $todo[] = [$prio, $order[$r['s']] ?? 1, $it['at'] ?? 0, $k];
   }
@@ -394,11 +404,14 @@ function avatars_tick($data, $max = 3) {
     if ($meta['used'] >= $budget) break;
     $k = $t[3];
     $meta['used']++;
-    $res = avatar_download($k);
+    [$res, $why] = avatar_download($k);
     $sum[$res]++;
-    $meta['last'] = ['at' => date('c'), 'result' => $res, 'handle' => $k];
+    $meta['last'] = ['at' => date('c'), 'result' => $res, 'handle' => $k, 'why' => $why];
     if ($res === 'limit') { $meta['used'] = $budget; break; }
-    if ($res === 'error') continue;                 // network problem: try again another time
+    if ($res === 'error') {                                                      // remember it so it doesn't block the queue
+      $items[$k] = ['at' => $now, 'ok' => false, 'err' => true, 'fails' => (int)($items[$k]['fails'] ?? 0) + 1, 'why' => $why];
+      continue;
+    }
     $items[$k] = ['at' => $now, 'ok' => $res === 'ok'];
   }
   $meta['items'] = $items;
@@ -408,23 +421,28 @@ function avatars_tick($data, $max = 3) {
   return $sum;
 }
 
-/** 'ok' | 'none' (account has no avatar / doesn't exist) | 'limit' (rate limited) | 'error' */
+/**
+ * Returns [result, detail]. result: 'ok' | 'none' (no avatar, account doesn't exist or is suspended: 4xx) |
+ * 'limit' (429) | 'error' (timeout, connection problem, 5xx). detail: HTTP code or curl error, for the admin status.
+ */
 function avatar_download($handle) {
   $ch = curl_init('https://unavatar.io/x/' . rawurlencode($handle) . '?fallback=false');
   $hdr = ['Accept: image/*'];
   if (cfg('unavatar_key')) $hdr[] = 'x-api-key: ' . cfg('unavatar_key');
-  curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_TIMEOUT => 10,
-    CURLOPT_HTTPHEADER => $hdr, CURLOPT_USERAGENT => 'VerificadosPortal/' . VXP_VERSION]);
+  curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_CONNECTTIMEOUT => 8,
+    CURLOPT_TIMEOUT => 25, CURLOPT_HTTPHEADER => $hdr, CURLOPT_USERAGENT => 'VerificadosPortal/' . VXP_VERSION]);
   $body = curl_exec($ch);
-  $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+  $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
   $type = (string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
+  $err = curl_error($ch);
   curl_close($ch);
-  if ($code === 429) return 'limit';
-  if ($code === 404) return 'none';
-  if ($body === false || $code !== 200) return 'error';
-  if (stripos($type, 'image/') !== 0 || strlen($body) > 600000 || !@getimagesizefromstring($body)) return 'none';
+  if ($body === false || $code === 0) return ['error', $err ?: 'sin respuesta'];
+  if ($code === 429) return ['limit', 'HTTP 429'];
+  if ($code >= 400 && $code < 500) return ['none', 'HTTP ' . $code];
+  if ($code !== 200) return ['error', 'HTTP ' . $code];
+  if (stripos($type, 'image/') !== 0 || strlen($body) > 600000 || !@getimagesizefromstring($body)) return ['none', 'no es una imagen'];
   file_put_contents(avatar_file($handle), $body, LOCK_EX);
-  return 'ok';
+  return ['ok', 'HTTP 200'];
 }
 
 

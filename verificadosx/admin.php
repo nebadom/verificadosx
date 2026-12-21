@@ -1,5 +1,5 @@
 <?php
-/** Portal para Verificados X — admin view: who logged in, when, and whether they are on the list (verificadosx-app v1.6.0) */
+/** Portal para Verificados X — admin view: who logged in, when, and whether they are on the list (verificadosx-app v1.6.1) */
 define('VXP', true);
 require __DIR__ . '/lib.php';
 $u = require_user();
@@ -11,9 +11,10 @@ $msg = '';
 $post = $_SERVER['REQUEST_METHOD'] === 'POST' && hash_equals($csrf, (string)($_POST['csrf'] ?? ''));
 if ($post && ($_POST['do'] ?? '') === 'avatars') {
   @set_time_limit(300);
-  $s = avatars_tick(get_data(), 100);
-  $msg = 'Avatares: ' . $s['ok'] . ' descargados, ' . $s['none'] . ' sin foto, ' . $s['error'] . ' con error'
-       . ($s['limit'] ? ', unavatar avisó que se llegó al límite del día' : '') . '.';
+  $s = avatars_tick(get_data(), 100, 30);
+  $msg = $s['busy'] ? 'Hay otra descarga de avatares en curso. Probá de nuevo en un minuto.'
+       : 'Avatares: ' . $s['ok'] . ' descargados, ' . $s['none'] . ' sin foto, ' . $s['error'] . ' con error'
+         . ($s['limit'] ? ', unavatar avisó que se llegó al límite del día' : '') . '.';
 } elseif ($post) {
   $d = get_data(true);
   $msg = isset($d['error']) || isset($d['stale']) ? 'No se pudo actualizar: ' . ($d['error'] ?? $d['stale'])
@@ -26,7 +27,8 @@ $avCount = count(avatar_index());
 $avUsed = ($am['day'] ?? '') === date('Y-m-d') ? (int)($am['used'] ?? 0) : 0;
 $avBudget = (int)(cfg('avatar_daily') ?: 20);
 $avLast = $am['last'] ?? null;
-$avLabels = ['ok' => 'descargada', 'none' => 'la cuenta no tiene foto', 'error' => 'error de conexión con unavatar', 'limit' => 'límite diario de unavatar'];
+$avLabels = ['ok' => 'descargada', 'none' => 'sin foto o cuenta inexistente', 'error' => 'error con unavatar', 'limit' => 'límite diario de unavatar'];
+$avRetry = count(array_filter($am['items'] ?? [], fn($i) => !empty($i['err'])));
 $log = store_read('access') ?: [];
 uasort($log, fn($a, $b) => strcmp($b['last_seen'] ?? '', $a['last_seen'] ?? ''));
 $fmt = fn($t) => $t ? date('d/m/Y H:i', strtotime($t)) : '—';
@@ -78,7 +80,8 @@ th{font-size:13px;color:var(--mute);font-weight:600}td small{color:var(--mute)}t
   <button name="do" value="avatars"<?= $avUsed >= $avBudget ? ' title="Ya se usó el cupo de hoy"' : '' ?>>Cargar avatares ahora</button>
 </form>
 <p class="note">Avatares: <b><?= $avCount ?></b> guardados · hoy se usaron <b><?= $avUsed ?></b> de <?= $avBudget ?>
-<?php if ($avLast): ?> · última descarga: @<?= h($avLast['handle']) ?>, <?= h($avLabels[$avLast['result']] ?? $avLast['result']) ?> (<?= h($fmt($avLast['at'])) ?>)<?php endif; ?></p>
+<?php if ($avRetry): ?> · <b><?= $avRetry ?></b> para reintentar más tarde<?php endif; ?>
+<?php if ($avLast): ?> · última descarga: @<?= h($avLast['handle']) ?>, <?= h($avLabels[$avLast['result']] ?? $avLast['result']) ?><?= !empty($avLast['why']) ? ' [' . h($avLast['why']) . ']' : '' ?> (<?= h($fmt($avLast['at'])) ?>)<?php endif; ?></p>
 <h2>Accesos</h2>
 <?php if (!$log): ?><p>Todavía no entró nadie.</p><?php else: ?>
 <div class="scroll"><table><thead><tr><th>Cuenta</th><th>En la lista</th><th class="n">Logins</th><th>Primera vez</th><th>Última visita</th></tr></thead>

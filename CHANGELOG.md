@@ -3,6 +3,25 @@
 Project: verificadosx-app (formerly "verificadosx-panel" and "verificadosx-follow-test").
 Format: [Keep a Changelog](https://keepachangelog.com/), versioning: [SemVer](https://semver.org/).
 
+## [1.6.1] - 2026-12-21
+
+### Fixed
+- Avatars: an account that kept failing on unavatar (5xx, timeout) was retried first on every visit, used up the
+  daily quota and blocked the rest of the queue. Failures are now remembered and retried later with a growing wait
+  (1 h, 2 h, 4 h… up to 7 days) while the other accounts keep downloading.
+- Admin "Cargar avatares ahora" answered "0 descargados, 0 sin foto, 0 con error" when another download was running.
+  It now waits up to 30 s for it, and says so if it's still busy.
+
+### Changed
+- Avatars: 4xx answers (account doesn't exist or is suspended) count as "sin foto" and are retried weekly.
+  Timeout per avatar raised from 10 s to 25 s.
+- Admin avatar status shows the exact unavatar answer (HTTP code or connection error) and how many accounts are waiting to retry.
+- `config-sample.php` reorganized: login method and OAuth 2.0 keys first, then the OAuth 1.0a keys.
+- Placeholder keys like `TU_CLIENT_ID` are detected and reported as missing.
+
+### Upgrade note
+- Nothing to change in your `config.php`.
+
 ## [1.6.0] - 2026-12-19
 
 ### Added
