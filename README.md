@@ -36,7 +36,7 @@ so your settings are never overwritten. Check the CHANGELOG "Upgrade note" for a
 | `cookie_secret` | Signs the login cookies (24+ random characters). Changing it logs everyone out. |
 | `avatar_daily` | Avatars downloaded per day (default 20; free unavatar tier is ~25/day per server IP). |
 | `avatar_batch` | Avatars requested at the same time by the Admin button (default 10). |
-| `unavatar_key` | Optional unavatar PRO key to load all avatars at once (~US$0.001 each). |
+| `unavatar_key` | Optional unavatar key: free up to ~50 avatars per day, then ~US$0.01 each. |
 
 ## Files
 `index.php` (login screen or portal) · `view.php` (portal page) · `login.php` / `callback.php` / `logout.php` (X login) ·

@@ -39,8 +39,8 @@ return [
 
   // Avatars (unavatar.io, cached on this server). Free tier: ~25 per day per server IP.
   'avatar_daily' => 20,
-  'unavatar_key' => '',
-  'avatar_batch' => 10,             // avatars requested at the same time by "Cargar avatares ahora"              // optional unavatar PRO key: loads all avatars fast (~US$0.001 each)
+  'avatar_batch' => 10,             // avatars requested at the same time by "Cargar avatares ahora"
+  'unavatar_key' => '',             // optional unavatar key: free up to ~50 per day, then ~US$0.01 per avatar
 
   // Random secret that signs the login cookies. Generated for you; changing it logs everyone out.
   'cookie_secret' => 'PEGAR_UN_TEXTO_LARGO_Y_ALEATORIO',
