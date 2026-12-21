@@ -1,5 +1,5 @@
 <?php
-/** Portal para Verificados X — admin view: who logged in, when, and whether they are on the list (verificadosx-app v1.6.1) */
+/** Portal para Verificados X — admin view: who logged in, when, and whether they are on the list (verificadosx-app v1.6.2) */
 define('VXP', true);
 require __DIR__ . '/lib.php';
 $u = require_user();
@@ -27,7 +27,7 @@ $avCount = count(avatar_index());
 $avUsed = ($am['day'] ?? '') === date('Y-m-d') ? (int)($am['used'] ?? 0) : 0;
 $avBudget = (int)(cfg('avatar_daily') ?: 20);
 $avLast = $am['last'] ?? null;
-$avLabels = ['ok' => 'descargada', 'none' => 'sin foto o cuenta inexistente', 'error' => 'error con unavatar', 'limit' => 'límite diario de unavatar'];
+$avLabels = ['ok' => 'descargada', 'none' => 'sin foto o cuenta inexistente', 'error' => 'error con unavatar', 'limit' => 'unavatar frenó las descargas por hoy (límite, clave o crédito)'];
 $avRetry = count(array_filter($am['items'] ?? [], fn($i) => !empty($i['err'])));
 $log = store_read('access') ?: [];
 uasort($log, fn($a, $b) => strcmp($b['last_seen'] ?? '', $a['last_seen'] ?? ''));

@@ -3,6 +3,12 @@
 Project: verificadosx-app (formerly "verificadosx-panel" and "verificadosx-follow-test").
 Format: [Keep a Changelog](https://keepachangelog.com/), versioning: [SemVer](https://semver.org/).
 
+## [1.6.2] - 2026-12-21
+
+### Fixed
+- Avatars: 401 (bad unavatar key) and 402 (no credit) now stop downloads for the day instead of marking every
+  account as "sin foto" for a week. Only 404/410 count as "sin foto"; other codes (403, 5xx, timeouts) are retried later.
+
 ## [1.6.1] - 2026-12-21
 
 ### Fixed

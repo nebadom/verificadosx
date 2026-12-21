@@ -1,11 +1,11 @@
 <?php
 /**
- * Portal para Verificados X — shared code (verificadosx-app v1.6.1)
+ * Portal para Verificados X — shared code (verificadosx-app v1.6.2)
  * Config, login cookie, "Sign in with X" (OAuth 1.0a), roles, Google Sheet data + cache, access log.
  */
 if (!defined('VXP')) { http_response_code(404); exit; }
 
-const VXP_VERSION = '1.6.1';
+const VXP_VERSION = '1.6.2';
 const VXP_STORAGE = __DIR__ . '/storage';
 const VXP_GUARD   = "<?php http_response_code(404); exit; ?>\n"; // first line of every storage file
 
@@ -422,8 +422,8 @@ function avatars_tick($data, $max = 3, $wait = 0) {
 }
 
 /**
- * Returns [result, detail]. result: 'ok' | 'none' (no avatar, account doesn't exist or is suspended: 4xx) |
- * 'limit' (429) | 'error' (timeout, connection problem, 5xx). detail: HTTP code or curl error, for the admin status.
+ * Returns [result, detail]. result: 'ok' | 'none' (404/410: no avatar or account gone) |
+ * 'limit' (401 bad key, 402 no credit, 429 rate limit: stop for today) | 'error' (timeout, connection, other codes: retry later). detail: HTTP code or curl error, for the admin status.
  */
 function avatar_download($handle) {
   $ch = curl_init('https://unavatar.io/x/' . rawurlencode($handle) . '?fallback=false');
@@ -437,9 +437,9 @@ function avatar_download($handle) {
   $err = curl_error($ch);
   curl_close($ch);
   if ($body === false || $code === 0) return ['error', $err ?: 'sin respuesta'];
-  if ($code === 429) return ['limit', 'HTTP 429'];
-  if ($code >= 400 && $code < 500) return ['none', 'HTTP ' . $code];
-  if ($code !== 200) return ['error', 'HTTP ' . $code];
+  if (in_array($code, [401, 402, 429], true)) return ['limit', 'HTTP ' . $code];   // bad key, no credit, rate limit: stop for today
+  if (in_array($code, [404, 410], true)) return ['none', 'HTTP ' . $code];          // no avatar / account gone
+  if ($code !== 200) return ['error', 'HTTP ' . $code];                              // anything else: retry later with backoff
   if (stripos($type, 'image/') !== 0 || strlen($body) > 600000 || !@getimagesizefromstring($body)) return ['none', 'no es una imagen'];
   file_put_contents(avatar_file($handle), $body, LOCK_EX);
   return ['ok', 'HTTP 200'];
