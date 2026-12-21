@@ -1,11 +1,11 @@
 <?php
 /**
- * Portal para Verificados X — shared code (verificadosx-app v1.7.0)
+ * Portal para Verificados X — shared code (verificadosx-app v1.7.1)
  * Config, login cookie, "Sign in with X" (OAuth 1.0a), roles, Google Sheet data + cache, access log.
  */
 if (!defined('VXP')) { http_response_code(404); exit; }
 
-const VXP_VERSION = '1.7.0';
+const VXP_VERSION = '1.7.1';
 const VXP_STORAGE = __DIR__ . '/storage';
 const VXP_GUARD   = "<?php http_response_code(404); exit; ?>\n"; // first line of every storage file
 
@@ -19,6 +19,8 @@ function cfg($key = null) {
     if (!is_file(__DIR__ . '/config.php')) {
       fail('Falta config.php: copiá config-sample.php como config.php y completá las claves.');
     }
+    // Read config.php fresh even if PHP's OPcache still holds an older copy.
+    if (function_exists('opcache_invalidate')) @opcache_invalidate(__DIR__ . '/config.php', true);
     $c = require __DIR__ . '/config.php';
     if (strlen((string)($c['cookie_secret'] ?? '')) < 24 || strpos((string)$c['cookie_secret'], 'PEGAR') === 0) {
       fail('Falta cookie_secret en config.php: poné un texto largo y aleatorio (24 caracteres o más).');
@@ -405,21 +407,27 @@ function avatars_tick($data, $max = 3, $wait = 0, $deadline = 45) {
     $todo[] = [$prio, $order[$r['s']] ?? 1, $it['at'] ?? 0, $k];
   }
   sort($todo);
-  foreach (array_slice($todo, 0, $max) as $t) {
+  $todo = array_slice($todo, 0, $max);
+  $batchSize = (int)(cfg('avatar_batch') ?: 10);
+  while ($todo) {
     if ($meta['used'] >= $budget) break;
-    if (time() - $t0 > $deadline - 20) break;      // not enough time left for one more (up to 20 s) download
-    $k = $t[3];
-    $meta['used']++;
-    [$res, $why, $info] = avatar_download($k);
-    $sum[$res]++;
-    if ($res !== 'ok') avatar_log($k, $res, $why, $info);
-    $meta['last'] = ['at' => date('c'), 'result' => $res, 'handle' => $k, 'why' => $why];
-    if ($res === 'limit') { $meta['used'] = $budget; break; }
-    if ($res === 'error') {                                                      // remember it so it doesn't block the queue
-      $items[$k] = ['at' => $now, 'ok' => false, 'err' => true, 'fails' => (int)($items[$k]['fails'] ?? 0) + 1, 'why' => $why];
-      continue;
+    if (time() - $t0 > $deadline - 20) break;              // not enough time left for one more batch (up to 20 s)
+    $n = min($batchSize, $budget - $meta['used'], count($todo));
+    $batch = array_map(fn($t) => $t[3], array_splice($todo, 0, $n));
+    $meta['used'] += count($batch);
+    $stop = false;
+    foreach (avatar_download_many($batch) as $k => [$res, $why, $info]) {   // all at once, in parallel
+      $sum[$res]++;
+      if ($res !== 'ok') avatar_log($k, $res, $why, $info);
+      $meta['last'] = ['at' => date('c'), 'result' => $res, 'handle' => $k, 'why' => $why];
+      if ($res === 'limit') { $stop = true; continue; }    // don't mark the account: it wasn't its fault
+      if ($res === 'error') {                              // remember it so it doesn't block the queue
+        $items[$k] = ['at' => $now, 'ok' => false, 'err' => true, 'fails' => (int)($items[$k]['fails'] ?? 0) + 1, 'why' => $why];
+        continue;
+      }
+      $items[$k] = ['at' => $now, 'ok' => $res === 'ok'];
     }
-    $items[$k] = ['at' => $now, 'ok' => $res === 'ok'];
+    if ($stop) { $meta['used'] = $budget; break; }
   }
   $meta['items'] = $items;
   store_write('avatars', $meta);
@@ -432,36 +440,69 @@ function avatars_tick($data, $max = 3, $wait = 0, $deadline = 45) {
  * Returns [result, detail]. result: 'ok' | 'none' (404/410: no avatar or account gone) |
  * 'limit' (401 bad key, 402 no credit, 429 rate limit: stop for today) | 'error' (timeout, connection, other codes: retry later). detail: HTTP code or curl error, for the admin status.
  */
-function avatar_download($handle) {
+function avatar_curl($handle) {
   $ch = curl_init('https://unavatar.io/x/' . rawurlencode($handle) . '?fallback=false');
   $hdr = ['Accept: image/*'];
   if (cfg('unavatar_key')) $hdr[] = 'x-api-key: ' . cfg('unavatar_key');
   curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_CONNECTTIMEOUT => 8,
     CURLOPT_TIMEOUT => 20, CURLOPT_HTTPHEADER => $hdr, CURLOPT_USERAGENT => 'VerificadosPortal/' . VXP_VERSION]);
-  $t = microtime(true);
-  $body = curl_exec($ch);
+  return $ch;
+}
+
+/** Turns a finished curl handle into [result, detail, info] and saves the image when it's one. */
+function avatar_result($handle, $ch, $body, $ms, $err) {
   $info = [
-    'code' => (int)curl_getinfo($ch, CURLINFO_HTTP_CODE),
-    'ms'   => (int)round((microtime(true) - $t) * 1000),
+    'code' => (int)curl_getinfo($ch, CURLINFO_HTTP_CODE), 'ms' => $ms,
     'type' => (string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE),
-    'size' => is_string($body) ? strlen($body) : 0,
-    'err'  => curl_error($ch),
-    'ip'   => (string)curl_getinfo($ch, CURLINFO_PRIMARY_IP),
-    'body' => '',
+    'size' => is_string($body) ? strlen($body) : 0, 'err' => $err,
+    'ip' => (string)curl_getinfo($ch, CURLINFO_PRIMARY_IP), 'body' => '',
   ];
-  curl_close($ch);
   $code = $info['code'];
   // Keep the start of any non-image answer: that's where unavatar explains errors.
   if (is_string($body) && $body !== '' && stripos($info['type'], 'image/') !== 0) {
     $info['body'] = mb_substr(preg_replace('/\s+/', ' ', strip_tags($body)), 0, 200);
   }
-  if ($body === false || $code === 0) return ['error', $info['err'] ?: 'sin respuesta', $info];
+  if (!is_string($body) || $code === 0) return ['error', $err ?: 'sin respuesta', $info];
   if (in_array($code, [401, 402, 429], true)) return ['limit', 'HTTP ' . $code, $info];   // bad key, no credit, rate limit: stop for today
   if (in_array($code, [404, 410], true)) return ['none', 'HTTP ' . $code, $info];          // no avatar / account gone
   if ($code !== 200) return ['error', 'HTTP ' . $code, $info];                              // anything else: retry later with backoff
   if (stripos($info['type'], 'image/') !== 0 || $info['size'] > 600000 || !@getimagesizefromstring($body)) return ['none', 'no es una imagen', $info];
   file_put_contents(avatar_file($handle), $body, LOCK_EX);
   return ['ok', 'HTTP 200', $info];
+}
+
+/** One avatar. Returns [result, detail, info]: see avatar_result(). */
+function avatar_download($handle) {
+  $ch = avatar_curl($handle);
+  $t = microtime(true);
+  $body = curl_exec($ch);
+  $r = avatar_result($handle, $ch, $body, (int)round((microtime(true) - $t) * 1000), curl_error($ch));
+  curl_close($ch);
+  return $r;
+}
+
+/** Several avatars at the same time (curl_multi). Returns [handle => [result, detail, info]]. Takes at most ~20 s. */
+function avatar_download_many(array $handles) {
+  $mh = curl_multi_init();
+  $chs = [];
+  foreach ($handles as $h) { $chs[$h] = avatar_curl($h); curl_multi_add_handle($mh, $chs[$h]); }
+  $t = microtime(true);
+  $done = [];
+  do {
+    $st = curl_multi_exec($mh, $running);
+    if ($running) curl_multi_select($mh, 1.0);
+    while ($m = curl_multi_info_read($mh)) {               // note when each one finished, for the log
+      foreach ($chs as $h => $ch) if ($ch === $m['handle']) $done[$h] = (int)round((microtime(true) - $t) * 1000);
+    }
+  } while ($running && $st === CURLM_OK);
+  $out = [];
+  foreach ($chs as $h => $ch) {
+    $out[$h] = avatar_result($h, $ch, curl_multi_getcontent($ch), $done[$h] ?? (int)round((microtime(true) - $t) * 1000), curl_error($ch));
+    curl_multi_remove_handle($mh, $ch);
+    curl_close($ch);
+  }
+  curl_multi_close($mh);
+  return $out;
 }
 
 /* ------------------------------------------------------------------ avatar failure log (storage/avatars-log.php) */

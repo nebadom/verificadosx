@@ -3,6 +3,18 @@
 Project: verificadosx-app (formerly "verificadosx-panel" and "verificadosx-follow-test").
 Format: [Keep a Changelog](https://keepachangelog.com/), versioning: [SemVer](https://semver.org/).
 
+## [1.7.1] - 2026-12-21
+
+### Added
+- Admin shows the running code version, when `config.php` was last changed, the login method and the daily avatar
+  quota, so it's easy to spot files uploaded to the wrong folder.
+- Setting `avatar_batch` (optional, default 10).
+
+### Changed
+- Avatars are downloaded in batches of 10 at the same time (curl_multi) instead of one by one: 10 working accounts
+  take under a second, and 10 that don't answer take 20 s in total instead of 200 s.
+- `config.php` is always read fresh, even if PHP's OPcache still holds an older copy.
+
 ## [1.7.0] - 2026-12-21
 
 ### Added

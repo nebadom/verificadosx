@@ -1,5 +1,5 @@
 <?php
-/** Portal para Verificados X — log out (verificadosx-app v1.7.0) */
+/** Portal para Verificados X — log out (verificadosx-app v1.7.1) */
 define('VXP', true);
 require __DIR__ . '/lib.php';
 clear_auth();

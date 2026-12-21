@@ -1,5 +1,5 @@
 <?php
-/** Portal para Verificados X — admin view: who logged in, when, and whether they are on the list (verificadosx-app v1.7.0) */
+/** Portal para Verificados X — admin view: who logged in, when, and whether they are on the list (verificadosx-app v1.7.1) */
 define('VXP', true);
 require __DIR__ . '/lib.php';
 $u = require_user();
@@ -21,7 +21,7 @@ $msg = '';
 $post = $_SERVER['REQUEST_METHOD'] === 'POST' && hash_equals($csrf, (string)($_POST['csrf'] ?? ''));
 if ($post && ($_POST['do'] ?? '') === 'avatars') {
   @set_time_limit(300);
-  $s = avatars_tick(get_data(), 100, 10, 45);  // keeps the page under ~45 s
+  $s = avatars_tick(get_data(), 100, 10, 45);  // batches of 10 in parallel; keeps the page under ~45 s
   $msg = $s['busy'] ? 'Hay otra descarga de avatares en curso. Probá de nuevo en un minuto.'
        : 'Avatares: ' . $s['ok'] . ' descargados, ' . $s['none'] . ' sin foto, ' . $s['error'] . ' con error'
          . ($s['limit'] ? ', unavatar frenó las descargas por hoy' : '') . '. Si quedan pendientes, tocá el botón de nuevo.';
@@ -77,8 +77,10 @@ header .thm{border-radius:999px;min-height:0;padding:0;font-weight:400;backgroun
 button{font:inherit;font-weight:600;min-height:44px;padding:0 18px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
 .scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;margin:8px 0 40px}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 th{font-size:13px;color:var(--mute);font-weight:600}td small{color:var(--mute)}td a{color:var(--acc);font-weight:600;text-decoration:none}.n{text-align:right}
+.ver{font-size:13px;opacity:.75;margin-top:4px}
 </style></head><body>
-<header><div class="wrap"><div><h1>Admin</h1><p>Sesión: @<?= h($u['handle']) ?> · <a href="./">Volver al portal</a> · <a href="parlamento.php">Parlamento</a> · <a href="logout.php">Salir</a></p></div><?= theme_button() ?></div></header>
+<header><div class="wrap"><div><h1>Admin</h1><p>Sesión: @<?= h($u['handle']) ?> · <a href="./">Volver al portal</a> · <a href="parlamento.php">Parlamento</a> · <a href="logout.php">Salir</a></p>
+<p class="ver">Código v<?= h(VXP_VERSION) ?> · config.php modificado <?= h(date('d/m/Y H:i', filemtime(__DIR__ . '/config.php'))) ?> · login OAuth <?= h(oauth_mode()) ?> · avatares por día <?= (int)$avBudget ?></p></div><?= theme_button() ?></div></header>
 <main class="wrap">
 <?php if ($msg): ?><div class="msg"><?= h($msg) ?></div><?php endif; ?>
 <div class="stats">

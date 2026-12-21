@@ -1,5 +1,5 @@
 <?php
-/** Portal para Verificados X — login screen or the portal (verificadosx-app v1.7.0) */
+/** Portal para Verificados X — login screen or the portal (verificadosx-app v1.7.1) */
 define('VXP', true);
 require __DIR__ . '/lib.php';
 cfg(); // shows a clear message if config.php is missing or incomplete

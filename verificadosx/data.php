@@ -1,6 +1,6 @@
 <?php
 /**
- * Portal para Verificados X — list data as JSON (verificadosx-app v1.7.0)
+ * Portal para Verificados X — list data as JSON (verificadosx-app v1.7.1)
  * Needs a logged-in user, or ?refresh=<refresh_key> (the Sheet's "Actualizar portal" menu), which also forces a fresh read.
  * "av" lists the avatars already cached on this server. After answering, a few missing avatars are downloaded.
  */
