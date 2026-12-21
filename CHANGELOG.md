@@ -3,6 +3,14 @@
 Project: verificadosx-app (formerly "verificadosx-panel" and "verificadosx-follow-test").
 Format: [Keep a Changelog](https://keepachangelog.com/), versioning: [SemVer](https://semver.org/).
 
+## [1.7.0] - 2026-12-21
+
+### Added
+- Avatar failure log for debugging: every attempt that isn't a downloaded photo is saved with date, account, result,
+  HTTP code, duration, content type, size, unavatar's IP, connection error and the first 200 characters of unavatar's
+  answer. Keeps the newest 500 lines (`storage/avatars-log.php`, protected).
+- Admin: "Descargar log de fallos (N)" link next to the avatar status; downloads it as a .txt (admins only).
+
 ## [1.6.3] - 2026-12-21
 
 ### Fixed

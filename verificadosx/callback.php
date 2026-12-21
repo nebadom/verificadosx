@@ -1,6 +1,6 @@
 <?php
 /**
- * Portal para Verificados X — step 2: X sends the user back here; sets the 30-day cookie (verificadosx-app v1.6.3)
+ * Portal para Verificados X — step 2: X sends the user back here; sets the 30-day cookie (verificadosx-app v1.7.0)
  * Handles both methods: OAuth 2.0 (?code=&state=) and OAuth 1.0a (?oauth_token=&oauth_verifier=).
  * No X token is stored: only the account ID and @handle are kept.
  */

@@ -1,9 +1,19 @@
 <?php
-/** Portal para Verificados X — admin view: who logged in, when, and whether they are on the list (verificadosx-app v1.6.3) */
+/** Portal para Verificados X — admin view: who logged in, when, and whether they are on the list (verificadosx-app v1.7.0) */
 define('VXP', true);
 require __DIR__ . '/lib.php';
 $u = require_user();
 if ($u['role'] !== 'admin') { http_response_code(403); page('Sin acceso', '<h1>Sin acceso</h1><p>Esta sección es solo para admins.</p><a class="btn" href="./">Volver al portal</a>'); }
+
+// Download the avatar failure log as a .txt file (admins only)
+if (($_GET['log'] ?? '') === 'avatars') {
+  header('Content-Type: text/plain; charset=utf-8');
+  header('Content-Disposition: attachment; filename="verificadosx-avatares-log-' . date('Y-m-d-Hi') . '.txt"');
+  header('Cache-Control: no-store');
+  header('X-Content-Type-Options: nosniff');
+  echo avatar_log_text();
+  exit;
+}
 
 // "Actualizar datos ahora" (POST + CSRF token derived from the login cookie)
 $csrf = hash_hmac('sha256', 'refresh|' . $u['handle'] . '|' . $u['exp'], cfg('cookie_secret'));
@@ -29,6 +39,7 @@ $avBudget = (int)(cfg('avatar_daily') ?: 20);
 $avLast = $am['last'] ?? null;
 $avLabels = ['ok' => 'descargada', 'none' => 'sin foto o cuenta inexistente', 'error' => 'error con unavatar', 'limit' => 'unavatar frenó las descargas por hoy (límite, clave o crédito)'];
 $avRetry = count(array_filter($am['items'] ?? [], fn($i) => !empty($i['err'])));
+$avLogN = avatar_log_count();
 $log = store_read('access') ?: [];
 uasort($log, fn($a, $b) => strcmp($b['last_seen'] ?? '', $a['last_seen'] ?? ''));
 $fmt = fn($t) => $t ? date('d/m/Y H:i', strtotime($t)) : '—';
@@ -81,7 +92,7 @@ th{font-size:13px;color:var(--mute);font-weight:600}td small{color:var(--mute)}t
 </form>
 <p class="note">Avatares: <b><?= $avCount ?></b> guardados · hoy se usaron <b><?= $avUsed ?></b> de <?= $avBudget ?>
 <?php if ($avRetry): ?> · <b><?= $avRetry ?></b> para reintentar más tarde<?php endif; ?>
-<?php if ($avLast): ?> · última descarga: @<?= h($avLast['handle']) ?>, <?= h($avLabels[$avLast['result']] ?? $avLast['result']) ?><?= !empty($avLast['why']) ? ' [' . h($avLast['why']) . ']' : '' ?> (<?= h($fmt($avLast['at'])) ?>)<?php endif; ?></p>
+<?php if ($avLast): ?> · última descarga: @<?= h($avLast['handle']) ?>, <?= h($avLabels[$avLast['result']] ?? $avLast['result']) ?><?= !empty($avLast['why']) ? ' [' . h($avLast['why']) . ']' : '' ?> (<?= h($fmt($avLast['at'])) ?>)<?php endif; ?><?php if ($avLogN): ?> · <a href="admin.php?log=avatars">Descargar log de fallos (<?= $avLogN ?>)</a><?php endif; ?></p>
 <h2>Accesos</h2>
 <?php if (!$log): ?><p>Todavía no entró nadie.</p><?php else: ?>
 <div class="scroll"><table><thead><tr><th>Cuenta</th><th>En la lista</th><th class="n">Logins</th><th>Primera vez</th><th>Última visita</th></tr></thead>

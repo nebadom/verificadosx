@@ -1,11 +1,11 @@
 <?php
 /**
- * Portal para Verificados X — shared code (verificadosx-app v1.6.3)
+ * Portal para Verificados X — shared code (verificadosx-app v1.7.0)
  * Config, login cookie, "Sign in with X" (OAuth 1.0a), roles, Google Sheet data + cache, access log.
  */
 if (!defined('VXP')) { http_response_code(404); exit; }
 
-const VXP_VERSION = '1.6.3';
+const VXP_VERSION = '1.7.0';
 const VXP_STORAGE = __DIR__ . '/storage';
 const VXP_GUARD   = "<?php http_response_code(404); exit; ?>\n"; // first line of every storage file
 
@@ -410,8 +410,9 @@ function avatars_tick($data, $max = 3, $wait = 0, $deadline = 45) {
     if (time() - $t0 > $deadline - 20) break;      // not enough time left for one more (up to 20 s) download
     $k = $t[3];
     $meta['used']++;
-    [$res, $why] = avatar_download($k);
+    [$res, $why, $info] = avatar_download($k);
     $sum[$res]++;
+    if ($res !== 'ok') avatar_log($k, $res, $why, $info);
     $meta['last'] = ['at' => date('c'), 'result' => $res, 'handle' => $k, 'why' => $why];
     if ($res === 'limit') { $meta['used'] = $budget; break; }
     if ($res === 'error') {                                                      // remember it so it doesn't block the queue
@@ -437,18 +438,59 @@ function avatar_download($handle) {
   if (cfg('unavatar_key')) $hdr[] = 'x-api-key: ' . cfg('unavatar_key');
   curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_CONNECTTIMEOUT => 8,
     CURLOPT_TIMEOUT => 20, CURLOPT_HTTPHEADER => $hdr, CURLOPT_USERAGENT => 'VerificadosPortal/' . VXP_VERSION]);
+  $t = microtime(true);
   $body = curl_exec($ch);
-  $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-  $type = (string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
-  $err = curl_error($ch);
+  $info = [
+    'code' => (int)curl_getinfo($ch, CURLINFO_HTTP_CODE),
+    'ms'   => (int)round((microtime(true) - $t) * 1000),
+    'type' => (string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE),
+    'size' => is_string($body) ? strlen($body) : 0,
+    'err'  => curl_error($ch),
+    'ip'   => (string)curl_getinfo($ch, CURLINFO_PRIMARY_IP),
+    'body' => '',
+  ];
   curl_close($ch);
-  if ($body === false || $code === 0) return ['error', $err ?: 'sin respuesta'];
-  if (in_array($code, [401, 402, 429], true)) return ['limit', 'HTTP ' . $code];   // bad key, no credit, rate limit: stop for today
-  if (in_array($code, [404, 410], true)) return ['none', 'HTTP ' . $code];          // no avatar / account gone
-  if ($code !== 200) return ['error', 'HTTP ' . $code];                              // anything else: retry later with backoff
-  if (stripos($type, 'image/') !== 0 || strlen($body) > 600000 || !@getimagesizefromstring($body)) return ['none', 'no es una imagen'];
+  $code = $info['code'];
+  // Keep the start of any non-image answer: that's where unavatar explains errors.
+  if (is_string($body) && $body !== '' && stripos($info['type'], 'image/') !== 0) {
+    $info['body'] = mb_substr(preg_replace('/\s+/', ' ', strip_tags($body)), 0, 200);
+  }
+  if ($body === false || $code === 0) return ['error', $info['err'] ?: 'sin respuesta', $info];
+  if (in_array($code, [401, 402, 429], true)) return ['limit', 'HTTP ' . $code, $info];   // bad key, no credit, rate limit: stop for today
+  if (in_array($code, [404, 410], true)) return ['none', 'HTTP ' . $code, $info];          // no avatar / account gone
+  if ($code !== 200) return ['error', 'HTTP ' . $code, $info];                              // anything else: retry later with backoff
+  if (stripos($info['type'], 'image/') !== 0 || $info['size'] > 600000 || !@getimagesizefromstring($body)) return ['none', 'no es una imagen', $info];
   file_put_contents(avatar_file($handle), $body, LOCK_EX);
-  return ['ok', 'HTTP 200'];
+  return ['ok', 'HTTP 200', $info];
+}
+
+/* ------------------------------------------------------------------ avatar failure log (storage/avatars-log.php) */
+
+const VXP_AVLOG_MAX = 500; // newest lines kept
+
+/** Appends one failed attempt (anything but 'ok'). Called while the avatar lock is held. */
+function avatar_log($handle, $res, $why, $info) {
+  $clean = fn($v) => str_replace(["\t", "\n", "\r"], ' ', (string)$v);
+  $line = implode("\t", array_map($clean, [date('Y-m-d H:i:s'), '@' . $handle, $res, $why, $info['code'] ?? '',
+    ($info['ms'] ?? '') . ' ms', $info['type'] ?? '', ($info['size'] ?? 0) . ' B', $info['ip'] ?? '', $info['err'] ?? '', $info['body'] ?? '']));
+  $f = VXP_STORAGE . '/avatars-log.php';
+  $lines = is_file($f) ? array_slice(explode("\n", trim(substr(file_get_contents($f), strlen(VXP_GUARD)))), -(VXP_AVLOG_MAX - 1)) : [];
+  $lines = array_values(array_filter($lines, 'strlen'));
+  $lines[] = $line;
+  file_put_contents($f, VXP_GUARD . implode("\n", $lines) . "\n", LOCK_EX);
+}
+
+/** Plain-text log for download (newest last), with a header line. */
+function avatar_log_text() {
+  $f = VXP_STORAGE . '/avatars-log.php';
+  $head = "# Portal para Verificados X v" . VXP_VERSION . " — avatar download failures (last " . VXP_AVLOG_MAX . ")\n"
+        . "# fecha\tcuenta\tresultado\tmotivo\tHTTP\ttiempo\ttipo\ttamaño\tIP unavatar\terror de conexión\tinicio de la respuesta\n";
+  return $head . (is_file($f) ? substr(file_get_contents($f), strlen(VXP_GUARD)) : "# (sin fallos registrados)\n");
+}
+
+function avatar_log_count() {
+  $f = VXP_STORAGE . '/avatars-log.php';
+  return is_file($f) ? count(array_filter(explode("\n", substr(file_get_contents($f), strlen(VXP_GUARD))), 'strlen')) : 0;
 }
 
 

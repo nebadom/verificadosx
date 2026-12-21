@@ -1,6 +1,6 @@
 # verificadosx-app — Portal para Verificados X
 
-**Version 1.6.3** · PHP 7.4+ with curl, zip and simplexml (standard on Plesk). Replaces the public portal at `/verificadosx`.
+**Version 1.7.0** · PHP 7.4+ with curl, zip and simplexml (standard on Plesk). Replaces the public portal at `/verificadosx`.
 
 ## What it does
 - **Login required** with X (OAuth 1.0a). No "User: Read" call is made, so logins don't use API credits.
@@ -60,6 +60,7 @@ so your settings are never overwritten. Check the CHANGELOG "Upgrade note" for a
   new members first, then the rest of the list; each one is refreshed after 30 days. ~240 accounts take about 10–12 days.
 - Downloads happen right after a visitor loads the list (up to 3 per visit), so nobody waits for them. Visitors get the photos from nebadom.com only.
 - **Admin → Cargar avatares ahora** downloads the rest of today's quota at once and shows the status (saved, used today, last result).
+- **Admin → Descargar log de fallos**: a .txt with the last 500 failed attempts (date, account, result, HTTP code, time, content type, size, unavatar IP, connection error and the start of unavatar's answer). Kept in `storage/avatars-log.php`, not reachable from the web.
 
 ## Parlamento
 - One seat per account of the current list (Nuevos included, Bajas excluded). The number of seats follows the list.
